@@ -16,6 +16,9 @@ const { setGetToken, useStore } = await import("../store")
 const { syncDb } = await import("../sync/localDb")
 const { cancelScheduledFlush, waitForSyncIdle } = await import("../sync/flush")
 const { clearReauthRequired } = await import("../auth/reauthSignal")
+const { upsertEntityRecord } = await import("../sync/entities")
+const { serverClientId } = await import("../sync/ids")
+const { adoptServerEntity, applyRemoteEntity } = await import("../sync/storeBridge")
 const canvas = { id: -1, client_id: "source", name: "Source", is_favourite: false, sort_order: 0, created_at: "", stableKey: "source" }
 const target = { ...canvas, id: -2, client_id: "destination", name: "Destination", sort_order: 1, stableKey: "destination" }
 const syncedCanvas = { ...canvas, id: 10 }
@@ -109,6 +112,45 @@ test("Rename opens when DOM containment disagrees with the event path", async ()
   await act(() => action.click())
   expect(host.querySelector<HTMLInputElement>('[data-tabbar-jut="active"] input')?.value).toBe(canvas.name)
   expect(action.isConnected).toBe(false)
+})
+
+test.each(["create acknowledgement", "legacy client ID assignment"] as const)("canvas renaming survives %s and only saves changed text", async (change) => {
+  const optimistic = change === "create acknowledgement"
+  const initial = optimistic ? canvas : { ...syncedCanvas, client_id: null, stableKey: undefined }
+  const synced = optimistic ? syncedCanvas : { ...initial, client_id: serverClientId("canvas", initial.id) }
+  const previous = useStore.getState().updateCanvas
+  const updateCanvas = mock(async () => {})
+  const { record } = await upsertEntityRecord("canvas", initial, "dirty")
+  await act(() => useStore.setState({ canvases: [initial, target], activeCanvasId: initial.id, updateCanvas }))
+  async function openRename() {
+    const rename = await openTabMenu("active", "Rename")
+    await act(() => rename.click())
+    return host.querySelector<HTMLInputElement>('[data-tabbar-jut="active"] input')!
+  }
+  try {
+    const input = await openRename()
+    const setValue = Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, "value")!.set!
+    await act(() => {
+      setValue.call(input, "Local name")
+      input.dispatchEvent(new browser.Event("input", { bubbles: true }))
+    })
+    if (optimistic) await act(() => adoptServerEntity("canvas", record, synced))
+    else await act(() => applyRemoteEntity("canvas", synced))
+    expect(document.activeElement === input).toBe(true)
+    expect(input.value).toBe("Local name")
+    await act(() => input.blur())
+    expect(updateCanvas).toHaveBeenCalledTimes(1)
+    expect(updateCanvas).toHaveBeenLastCalledWith(synced.id, { name: "Local name" })
+
+    const untouched = await openRename()
+    const remote = { ...synced, name: "Remote name" }
+    await act(() => applyRemoteEntity("canvas", remote))
+    await act(() => untouched.blur())
+    expect(updateCanvas).toHaveBeenCalledTimes(1)
+    expect(host.textContent).toContain(remote.name)
+  } finally {
+    await act(() => useStore.setState({ updateCanvas: previous }))
+  }
 })
 
 test("a press outside the menu dismisses it before the click", async () => {

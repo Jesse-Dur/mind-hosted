@@ -84,7 +84,7 @@ Keyboard observer unit tests cover animated opening and dismissal, toolbar movem
 
 Selection-drag regression checks start with a collapsed caret in the active thought. Crossing the movement threshold keeps the draft focused and unsaved before the selection expands. An actual list scroll after native pointer cancellation still commits the draft.
 
-Desktop thought editing checks use isolated data with captured writes. Escape restores the original text and exits editing without saving. Enter and clicking outside the editor each save the changed text once.
+Desktop and mobile editing tests cover tile titles and thought text. Canvas rename tests cover the tab bar shared by both layouts. Open drafts survive creation acknowledgements and client ID assignment for older records. Saving targets the current ID, including when the desktop editor blurs as its canvas fades out. Leaving an untouched editor preserves a remote change. Escape discards tile and thought drafts and displays the latest saved text.
 
 Desktop drag and resize checks use the real hook with in-memory writes. Rejected drops, cross-canvas no-ops, missing canvas rectangles, and rejected resizes restore transitions. Successful releases flush final geometry before transitions resume. Delayed completions cannot end a newer gesture. Checks also cover remounting, a click after a pending write, and Canvas-style delayed tile props.
 

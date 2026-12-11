@@ -3,6 +3,7 @@ import "fake-indexeddb/auto"
 import { Window } from "happy-dom"
 import { act } from "react"
 import type { Root } from "react-dom/client"
+import type { Thought } from "../types"
 
 const browser = new Window({ url: "http://localhost" })
 for (const name of ["window", "document", "navigator", "localStorage", "Element", "Node", "HTMLElement", "MutationObserver", "ResizeObserver", "requestAnimationFrame", "cancelAnimationFrame"] as const) {
@@ -21,7 +22,12 @@ const { ThoughtTags } = await import("./ThoughtTags")
 const { DeleteDialog } = await import("./DeleteDialog")
 const { MobileFocusedTile } = await import("../layout/mobile/MobileFocusedTile")
 const { MobileOverview } = await import("../layout/mobile/MobileOverview")
+const { default: MobileWorkspace } = await import("../layout/mobile/MobileWorkspace")
+const { Canvas } = await import("./Canvas")
 const { useStore } = await import("../store")
+const { upsertEntityRecord } = await import("../sync/entities")
+const { serverClientId } = await import("../sync/ids")
+const { adoptServerEntity, applyRemoteEntity } = await import("../sync/storeBridge")
 
 let host: HTMLElement
 let root: Root
@@ -111,6 +117,195 @@ test("mobile resize and Undo keep presses within their own controls", async () =
     expect(updateTile).toHaveBeenLastCalledWith(tile.id, { x: tile.x, y: tile.y, width: tile.width, height: tile.height })
     await press(host)
     expect(undo.isConnected).toBe(false)
+  } finally {
+    await act(() => useStore.setState(previous))
+  }
+})
+
+const layouts = ["desktop", "mobile"] as const
+const editCases = [
+  ["desktop", "create acknowledgement"], ["mobile", "create acknowledgement"],
+  ["desktop", "legacy client ID assignment"], ["mobile", "legacy client ID assignment"],
+] as const
+
+function renderWorkspace(layout: (typeof layouts)[number]) {
+  return act(() => root.render(layout === "mobile" ? <MobileWorkspace /> : <Canvas tabBarVisible />))
+}
+
+function typeTitle(input: HTMLInputElement, value: string) {
+  const setValue = Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, "value")!.set!
+  setValue.call(input, value)
+  input.dispatchEvent(new browser.Event("input", { bubbles: true }))
+}
+
+function pressKey(target: HTMLElement, key: string) {
+  target.dispatchEvent(new browser.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }))
+}
+
+test("mobile restores the focused tile from older ID-based preferences", async () => {
+  const previous = useStore.getState()
+  const focused = { ...tile, id: 2, y: 144, title: "Previously focused" }
+  useStore.setState({
+    canvases: [canvas], activeCanvasId: canvas.id, tiles: [tile, focused], thoughts: [],
+    focusedTileByCanvas: { [`canvas-${canvas.id}`]: `tile-${focused.id}` },
+  })
+  try {
+    await renderWorkspace("mobile")
+    expect(host.querySelector<HTMLInputElement>('[aria-label="Tile title"]')?.value).toBe(focused.title)
+  } finally {
+    await act(() => useStore.setState(previous))
+  }
+})
+
+test.each(editCases)("%s tile title editing survives %s and only saves changed text", async (layout, change) => {
+  const optimistic = change === "create acknowledgement"
+  const previous = useStore.getState()
+  const pending = { ...tile, id: optimistic ? -10 : 10, client_id: optimistic ? "pending-tile" : null, title: "New Tile" }
+  const synced = { ...pending, id: 10, client_id: pending.client_id ?? serverClientId("tile", 10) }
+  const updateTile = mock(async () => {})
+  const { record } = await upsertEntityRecord("tile", pending, "dirty")
+  useStore.setState({
+    canvases: [canvas], activeCanvasId: canvas.id, tiles: [pending], thoughts: [], updateTile,
+    tileCache: new Map([[canvas.id, [pending]]]), thoughtCache: new Map(),
+  })
+  try {
+    await renderWorkspace(layout)
+    const input = host.querySelector<HTMLInputElement>('[aria-label="Tile title"]')!
+    await act(() => {
+      input.focus()
+      typeTitle(input, "Trip plans")
+      input.setSelectionRange(5, 5)
+    })
+    if (optimistic) await act(() => adoptServerEntity("tile", record, synced))
+    else await act(() => applyRemoteEntity("tile", synced))
+    expect(document.activeElement === input).toBe(true)
+    expect(input.value).toBe("Trip plans")
+    expect(input.selectionStart).toBe(5)
+
+    const remote = { ...synced, title: "Remote trip" }
+    await act(() => applyRemoteEntity("tile", remote))
+    expect(input.value).toBe("Trip plans")
+    await act(() => pressKey(input, "Enter"))
+    expect(updateTile).toHaveBeenCalledTimes(1)
+    expect(updateTile).toHaveBeenLastCalledWith(synced.id, { title: "Trip plans" })
+
+    await act(() => input.focus())
+    await act(() => applyRemoteEntity("tile", { ...remote, title: "Updated remotely" }))
+    await act(() => input.blur())
+    expect(input.value).toBe("Updated remotely")
+    expect(updateTile).toHaveBeenCalledTimes(1)
+
+    await act(() => {
+      input.focus()
+      typeTitle(input, "Discarded")
+    })
+    await act(() => applyRemoteEntity("tile", { ...remote, title: "Latest remote title" }))
+    await act(() => pressKey(input, "Escape"))
+    expect(input.value).toBe("Latest remote title")
+    expect(updateTile).toHaveBeenCalledTimes(1)
+  } finally {
+    await act(() => useStore.setState(previous))
+  }
+})
+
+async function startThoughtEdit(text: HTMLElement, layout: (typeof layouts)[number]) {
+  await act(() => {
+    if (layout === "desktop") {
+      text.dispatchEvent(new browser.MouseEvent("mousedown", { bubbles: true }))
+      return
+    }
+    const tap = { bubbles: true, pointerType: "touch", pointerId: 1, isPrimary: true }
+    text.dispatchEvent(new browser.PointerEvent("pointerdown", tap))
+    text.dispatchEvent(new browser.PointerEvent("pointerup", tap))
+  })
+  // The desktop editor schedules focus for the next frame.
+  await act(() => text.focus())
+  expect(document.activeElement === text).toBe(true)
+}
+
+test.each(["tile title", "thought text"] as const)("desktop saves an edited %s on blur during a canvas switch", async (field) => {
+  const previous = useStore.getState()
+  const destination = { ...canvas, id: -2, name: "Other canvas" }
+  const thought: Thought = { id: 20, tile_id: tile.id, content: "A thought", tags: [], sort_order: 0, created_at: "" }
+  const updateTile = mock(async () => {})
+  const updateThoughtContent = mock(async () => {})
+  useStore.setState({
+    canvases: [canvas, destination], activeCanvasId: canvas.id,
+    tiles: [tile], thoughts: [thought], updateTile, updateThoughtContent,
+    tileCache: new Map([[canvas.id, [tile]]]), thoughtCache: new Map([[canvas.id, [thought]]]),
+  })
+  try {
+    await renderWorkspace("desktop")
+    const input = host.querySelector<HTMLInputElement>('[aria-label="Tile title"]')!
+    const text = [...host.querySelectorAll("span")].find((span) => span.textContent === thought.content)!
+    if (field === "tile title") {
+      await act(() => {
+        input.focus()
+        typeTitle(input, "Edited title")
+      })
+    } else {
+      await startThoughtEdit(text, "desktop")
+      text.textContent = "Edited thought"
+    }
+
+    const editor = field === "tile title" ? input : text
+    await act(() => {
+      useStore.getState().setActiveCanvas(destination.id)
+      // The old canvas stays on screen while fading out.
+      editor.blur()
+    })
+    if (field === "tile title") {
+      expect(updateTile).toHaveBeenCalledTimes(1)
+      expect(updateTile).toHaveBeenCalledWith(tile.id, { title: "Edited title" })
+    } else {
+      expect(updateThoughtContent).toHaveBeenCalledTimes(1)
+      expect(updateThoughtContent).toHaveBeenCalledWith(thought.id, "Edited thought")
+    }
+  } finally {
+    await act(() => useStore.setState(previous))
+  }
+})
+
+test.each(editCases)("%s thought editing survives %s and only saves changed text", async (layout, change) => {
+  const optimistic = change === "create acknowledgement"
+  const previous = useStore.getState()
+  const pending: Thought = { id: optimistic ? -20 : 20, client_id: optimistic ? "pending-thought" : null, tile_id: tile.id, content: "New thought", tags: [], sort_order: 0, created_at: "" }
+  const synced = { ...pending, id: 20, client_id: pending.client_id ?? serverClientId("thought", 20) }
+  const updateThoughtContent = mock(async () => {})
+  const { record } = await upsertEntityRecord("thought", pending, "dirty")
+  useStore.setState({
+    canvases: [canvas], activeCanvasId: canvas.id, tiles: [tile], thoughts: [pending], updateThoughtContent,
+    tileCache: new Map([[canvas.id, [tile]]]), thoughtCache: new Map([[canvas.id, [pending]]]),
+  })
+  try {
+    await renderWorkspace(layout)
+    const text = [...host.querySelectorAll("span")].find((span) => span.textContent === pending.content)!
+    await startThoughtEdit(text, layout)
+    text.textContent = "Local draft"
+    if (optimistic) await act(() => adoptServerEntity("thought", record, synced))
+    else await act(() => applyRemoteEntity("thought", synced))
+    expect(document.activeElement === text).toBe(true)
+    expect(text.textContent).toBe("Local draft")
+
+    const remote = { ...synced, content: "Remote thought" }
+    await act(() => applyRemoteEntity("thought", remote))
+    expect(text.textContent).toBe("Local draft")
+    await act(() => pressKey(text, "Enter"))
+    expect(updateThoughtContent).toHaveBeenCalledTimes(1)
+    expect(updateThoughtContent).toHaveBeenLastCalledWith(synced.id, "Local draft")
+
+    await startThoughtEdit(text, layout)
+    await act(() => applyRemoteEntity("thought", { ...remote, content: "Updated remotely" }))
+    await act(() => text.blur())
+    expect(text.textContent).toBe("Updated remotely")
+    expect(updateThoughtContent).toHaveBeenCalledTimes(1)
+
+    await startThoughtEdit(text, layout)
+    text.textContent = "Discarded"
+    await act(() => applyRemoteEntity("thought", { ...remote, content: "Latest remote thought" }))
+    await act(() => pressKey(text, "Escape"))
+    expect(text.textContent).toBe("Latest remote thought")
+    expect(updateThoughtContent).toHaveBeenCalledTimes(1)
   } finally {
     await act(() => useStore.setState(previous))
   }

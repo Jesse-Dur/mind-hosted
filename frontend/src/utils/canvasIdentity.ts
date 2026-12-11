@@ -1,9 +1,8 @@
 import type { Canvas } from "../types"
+import { optimisticIdentityKey } from "./optimisticIdentity"
 
-export function canvasIdentityKey(canvas: Canvas) {
-  // Optimistic canvases swap their temporary id for a server id, so UI state
-  // needs a stable key that survives that handoff.
-  return canvas.stableKey ?? (canvas.client_id ? `canvas-${canvas.client_id}` : `canvas-${canvas.id}`)
+export function canvasIdentityKey(canvas: Pick<Canvas, "id" | "client_id" | "stableKey">) {
+  return optimisticIdentityKey(canvas, "canvas")
 }
 
 export function isTemporaryCanvasId(id: number) {

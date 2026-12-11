@@ -33,24 +33,22 @@ export function mergeVisibleEntities<T extends { id: number }>(existing: T[], in
   return next
 }
 
-export function findTileInState(id: number, tiles: Tile[], tileCache: Map<number, Tile[]>) {
-  const visible = tiles.find((tile) => tile.id === id)
-  if (visible) return visible
-  for (const cachedTiles of tileCache.values()) {
-    const tile = cachedTiles.find((item) => item.id === id)
-    if (tile) return tile
+export function findInWorkspace<T>(items: T[], cache: Map<number, T[]>, matches: (item: T) => boolean) {
+  const visible = items.find(matches)
+  if (visible !== undefined) return visible
+  for (const cached of cache.values()) {
+    const item = cached.find(matches)
+    if (item !== undefined) return item
   }
   return null
 }
 
+export function findTileInState(id: number, tiles: Tile[], tileCache: Map<number, Tile[]>) {
+  return findInWorkspace(tiles, tileCache, (tile) => tile.id === id)
+}
+
 export function findThoughtInState(id: number, thoughts: Thought[], thoughtCache: Map<number, Thought[]>) {
-  const visible = thoughts.find((thought) => thought.id === id)
-  if (visible) return visible
-  for (const cachedThoughts of thoughtCache.values()) {
-    const thought = cachedThoughts.find((item) => item.id === id)
-    if (thought) return thought
-  }
-  return null
+  return findInWorkspace(thoughts, thoughtCache, (thought) => thought.id === id)
 }
 
 export function findThoughtsForTile(tileId: number, thoughts: Thought[], thoughtCache: Map<number, Thought[]>) {
