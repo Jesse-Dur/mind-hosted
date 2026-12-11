@@ -38,8 +38,10 @@ export default function MobileWorkspace() {
   const previewPaneRef = useRef<HTMLDivElement>(null)
   const resizeCleanupRef = useRef<(() => void) | null>(null)
   const storedFocusedKey = focusedTileByCanvas[canvasKey]
+    ?? (activeCanvas ? focusedTileByCanvas[`canvas-${activeCanvas.id}`] : undefined)
   const visibleTiles = useMemo(() => tiles.filter((tile) => tile.visible), [tiles])
-  const focusedTile = visibleTiles.find((tile) => optimisticIdentityKey(tile, "tile") === storedFocusedKey)
+  const focusedTile = visibleTiles.find((tile) => optimisticIdentityKey(tile, "tile") === storedFocusedKey
+    || `tile-${tile.id}` === storedFocusedKey)
     ?? [...visibleTiles].sort((a, b) => a.y - b.y || a.x - b.x)[0]
     ?? null
 

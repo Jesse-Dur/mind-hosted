@@ -3,8 +3,10 @@ import { createPortal } from "react-dom"
 import { useStore } from "../../store"
 import { SyncStatusDot } from "../../components/SyncStatusDot"
 import { CloseButton } from "../../components/CloseButton"
+import { TileTitleInput } from "../../components/TileTitleInput"
 import { ThoughtInput } from "../../components/ThoughtInput"
 import { ThoughtTags } from "../../components/ThoughtTags"
+import { ThoughtText } from "../../components/ThoughtText"
 import { TagMenu } from "../../components/TagMenu"
 import { DeleteDialog } from "../../components/DeleteDialog"
 import { useThoughtEdit } from "../../hooks/useThoughtEdit"
@@ -20,8 +22,7 @@ import type { Thought, Tile } from "../../types"
 type FocusTarget = (tileId: number, canvasId?: number | null) => void
 
 export function MobileFocusedTile({ tile, thoughts, onFocusTarget }: { tile: Tile | null; thoughts: Thought[]; onFocusTarget: FocusTarget }) {
-  const { updateTile, removeTile, canvasFontSize, remoteThoughtRevision } = useStore()
-  const [title, setTitle] = useState(tile?.title ?? "")
+  const { removeTile, canvasFontSize, remoteThoughtRevision } = useStore()
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [dragSession, setDragSession] = useState<CrossCanvasDragSession | null>(() => getCrossCanvasDrag())
   const thoughtInputRef = useRef<HTMLInputElement>(null)
@@ -31,7 +32,6 @@ export function MobileFocusedTile({ tile, thoughts, onFocusTarget }: { tile: Til
   const pendingBlur = useRef<HTMLElement | null>(null)
   const dragEndedAt = useRef(0)
   useEffect(() => observeMobileKeyboardDismiss(finishThoughtEditing), [])
-  useEffect(() => setTitle(tile?.title ?? ""), [tile?.id, tile?.title])
   useEffect(() => {
     let previousSession = getCrossCanvasDrag()
     return subscribeCrossCanvasDrag((session) => {
@@ -61,6 +61,7 @@ export function MobileFocusedTile({ tile, thoughts, onFocusTarget }: { tile: Til
   }
 
   if (!tile) return <div style={{ height: "100%", display: "grid", placeItems: "center", color: "#aaa", textAlign: "center", padding: 24 }}><div><p style={{ fontSize: 15, marginBottom: 6 }}>This canvas is empty</p><p style={{ fontSize: 12 }}>Tap + in the canvas preview to add a tile.</p></div></div>
+  const tileKey = optimisticIdentityKey(tile, "tile")
   const tileThoughts = thoughts.filter((thought) => thought.tile_id === tile.id).sort((a, b) => a.sort_order - b.sort_order)
   const thoughtDropTarget = dragSession?.kind === "thought" && dragSession.targetTileId === tile.id
   const displayedThoughts = thoughtDropTarget && dragSession.targetIndex !== null
@@ -68,12 +69,6 @@ export function MobileFocusedTile({ tile, thoughts, onFocusTarget }: { tile: Til
         .map((id) => id === dragSession.thought.id ? dragSession.thought : tileThoughts.find((thought) => thought.id === id))
         .filter((thought): thought is Thought => Boolean(thought))
     : tileThoughts
-
-  function commitTitle(value: string) {
-    const next = value.trim() || tile!.title
-    setTitle(next)
-    if (next !== tile!.title) void updateTile(tile!.id, { title: next })
-  }
 
   function focusThoughtInput(event: React.MouseEvent<HTMLDivElement>) {
     if (event.defaultPrevented || getCrossCanvasDrag() || Date.now() - dragEndedAt.current < 350 || hasExpandedTextSelection()) return
@@ -113,13 +108,13 @@ export function MobileFocusedTile({ tile, thoughts, onFocusTarget }: { tile: Til
       onBlurCapture={() => { composingThought.current = null; pendingBlur.current = null }}
       style={{ height: "100%", background: thoughtDropTarget ? "#faf7ff" : "#fff", display: "flex", flexDirection: "column", overflow: "hidden", boxShadow: thoughtDropTarget ? "inset 0 0 0 3px rgba(124,58,237,.42)" : "inset 0 0 0 0 rgba(124,58,237,0)", transition: "background-color 160ms ease, box-shadow 160ms ease" }}>
       <div style={{ height: 46, flexShrink: 0, display: "flex", alignItems: "center", borderBottom: "1px solid #e9e9e9", padding: "0 10px", gap: 8 }}>
-        <input value={title} onChange={(event) => setTitle(event.target.value)} onBlur={(event) => commitTitle(event.currentTarget.value)} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") { event.currentTarget.value = tile.title; setTitle(tile.title); event.currentTarget.blur() } }} aria-label="Tile title" style={{ flex: 1, minWidth: 0, border: 0, outline: 0, background: "transparent", fontSize: canvasFontSize + 2, fontWeight: 700, color: "#171717" }} />
+        <TileTitleInput key={tileKey} tile={tile} trimTitle style={{ flex: 1, minWidth: 0, border: 0, outline: 0, background: "transparent", fontSize: canvasFontSize + 2, fontWeight: 700, color: "#171717" }} />
         <SyncStatusDot entities={[{ entityType: "tile", id: tile.id, clientId: tile.client_id }, ...tileThoughts.map((thought) => ({ entityType: "thought" as const, id: thought.id, clientId: thought.client_id }))]} fontSize={canvasFontSize} />
         <CloseButton onClick={() => setConfirmDelete(true)} ariaLabel="Delete tile" size={28} iconSize={12} />
       </div>
       <MobileThoughtList
         thoughts={displayedThoughts}
-        scopeKey={optimisticIdentityKey(tile, "tile")}
+        scopeKey={tileKey}
         remoteRevision={remoteThoughtRevision}
         disabled={dragSession !== null}
         onClick={focusThoughtInput}
@@ -141,7 +136,8 @@ export function MobileFocusedTile({ tile, thoughts, onFocusTarget }: { tile: Til
 function MobileThought({ thought, onFocusTarget }: { thought: Thought; onFocusTarget: FocusTarget }) {
   const { activeCanvasId, canvases, canvasFontSize, removeThought, updateThoughtTags, moveThoughtToTile, setActiveCanvas } = useStore()
   const syncMetrics = getThoughtSyncMetrics(canvasFontSize)
-  const { editing, content, saveEditing, startEditing, setIntent, cancelEditing } = useThoughtEdit(thought)
+  const editor = useThoughtEdit(thought)
+  const { editing, startEditing } = editor
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [localTags, setLocalTags] = useState(thought.tags)
@@ -294,7 +290,6 @@ function MobileThought({ thought, onFocusTarget }: { thought: Thought; onFocusTa
     if (editing || event.defaultPrevented || getCrossCanvasDrag() || hasExpandedTextSelection()
       || Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > THOUGHT_TAP_SLOP
       || Date.now() - dragEndedAt.current < 350 || Date.now() - tagMenuOpenedAt.current < 500) return
-    setIntent()
     const node = textRef.current
     // Keep focus inside the completed gesture so mobile browsers can open the
     // keyboard, without opening it on the first touch of a scroll.
@@ -306,26 +301,15 @@ function MobileThought({ thought, onFocusTarget }: { thought: Thought; onFocusTa
   return (
     <div data-mobile-thought-id={thought.id} style={{ position: "relative", display: "flex", alignItems: "center", gap: 7, padding: "8px 7px", minHeight: 38, boxSizing: "border-box", background: dragging ? "#f5f3ff" : "#fafafa", border: `1px solid ${dragging ? "#a78bfa" : "#e9e9e9"}`, borderRadius: 8, opacity: dragging ? .38 : 1, touchAction: "pan-y", transition: "opacity 150ms ease, border-color 150ms ease, transform 150ms ease", transform: dragging ? "scale(.985)" : "scale(1)" }} onPointerDown={beginTagLongPress} onPointerMove={movePending} onPointerUp={cancelLongPress} onPointerCancel={cancelLongPress} onContextMenu={(event) => event.preventDefault()}>
       <button onPointerDown={(event) => { event.stopPropagation(); beginDrag(event) }} aria-label={`Move thought${canvasName ? ` from ${canvasName}` : ""}`} style={{ width: 27, height: 27, flexShrink: 0, border: 0, background: "transparent", color: "#bbb", fontSize: 14, lineHeight: 1, touchAction: "none", display: "grid", placeItems: "center", userSelect: "none", WebkitUserSelect: "none" }}>⠿</button>
-      <span
+      <ThoughtText
+        editor={editor}
         ref={textRef}
-        contentEditable={editing || undefined}
-        suppressContentEditableWarning
         onPointerDown={beginTextTap}
         onPointerUp={finishTextTap}
         onPointerCancel={() => { textTap.current = null }}
         onClick={(event) => event.stopPropagation()}
-        onBlur={(event) => saveEditing(event.currentTarget.textContent ?? "")}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return
-          if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur() }
-          if (event.key === "Escape") {
-            event.currentTarget.textContent = thought.content
-            cancelEditing()
-            event.currentTarget.blur()
-          }
-        }}
         style={{ flex: 1, minWidth: 0, fontSize: canvasFontSize + 1, lineHeight: 1.45, color: "#222", outline: 0, cursor: "text", userSelect: "text" }}
-      >{content}</span>
+      />
       <div style={{ height: 28, display: "flex", alignItems: "center", flexShrink: 0, alignSelf: "center" }}>
         <ThoughtTags tags={localTags} onRestoreFocus={() => deleteButtonRef.current?.focus({ preventScroll: true })} onRemove={(tag) => {
           const tags = localTags.filter((item) => item !== tag)

@@ -1,31 +1,19 @@
-import { useLayoutEffect, useState } from "react"
+import { useState } from "react"
 import { useStore } from "../store"
 import { CloseButton } from "./CloseButton"
 import { SyncStatusDot } from "./SyncStatusDot"
+import { TileTitleInput } from "./TileTitleInput"
 import { DEFAULT_CANVAS_FONT_SIZE } from "../utils/canvasFontSize"
 import type { Tile } from "../types"
 
-export function TileHeader({ tile, fontSize, thoughtIdentities, onDragDown, editing, setEditing }: { tile: Tile; fontSize: number; thoughtIdentities?: Array<{ id: number; clientId?: string | null }>; onDragDown: (e: React.MouseEvent) => void; editing: boolean; setEditing: (v: boolean) => void }) {
-  const { updateTile, removeTile } = useStore()
-  const [title, setTitle] = useState(tile.title)
+export function TileHeader({ tile, fontSize, thoughtIdentities, onDragDown }: { tile: Tile; fontSize: number; thoughtIdentities?: Array<{ id: number; clientId?: string | null }>; onDragDown: (e: React.MouseEvent) => void }) {
+  const removeTile = useStore((state) => state.removeTile)
+  const [editing, setEditing] = useState(false)
   const closeScale = fontSize / DEFAULT_CANVAS_FONT_SIZE
   const closeSize = fontSize < DEFAULT_CANVAS_FONT_SIZE
     ? Math.max(14, Math.round(22 * closeScale))
     : Math.max(22, Math.round(fontSize * 1.1))
   const closeIconSize = Math.max(6, Math.round(8 * closeScale))
-
-  // Settle the committed title before paint as Canvas catches up after blur.
-  useLayoutEffect(() => {
-    if (!editing) setTitle(tile.title)
-  }, [editing, tile.title])
-
-  function commitTitle(value: string) {
-    const nextTitle = value
-    setTitle(nextTitle)
-    if (nextTitle === tile.title) return
-
-    void updateTile(tile.id, { title: nextTitle })
-  }
 
   return (
     <div style={{ display: "flex", alignItems: "center", borderBottom: "1px solid #ebebeb", flexShrink: 0 }}>
@@ -37,19 +25,11 @@ export function TileHeader({ tile, fontSize, thoughtIdentities, onDragDown, edit
         style={{ padding: "8px 10px", cursor: "grab", flex: 1, display: "flex", alignItems: "center", overflow: "hidden", gap: 6 }}
       >
         <span onMouseDown={(e) => { if (editing) (document.activeElement as HTMLElement)?.blur(); onDragDown(e) }} style={{ color: "#ccc", fontSize: 11, flexShrink: 0, cursor: "grab", userSelect: "none" }}>⠿</span>
-        <input
-          value={title}
-          onChange={(e) => setTitle(e.target.value)}
-          onFocus={() => setEditing(true)}
-          onBlur={(e) => {
-            commitTitle(e.currentTarget.value)
-            setEditing(false)
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); e.currentTarget.blur() }
-            if (e.key === "Escape") { e.currentTarget.blur() }
-          }}
-          ref={(el) => { if (el) el.addEventListener("scroll", () => { el.scrollLeft = 0 }) }}
+        <TileTitleInput
+          tile={tile}
+          onEditingChange={setEditing}
+          finishOnTab
+          onScroll={(e) => { e.currentTarget.scrollLeft = 0 }}
           onMouseDown={(e) => e.stopPropagation()}
           style={{
             fontSize, lineHeight: 1.25, fontWeight: 600, color: "#1a1a1a",
