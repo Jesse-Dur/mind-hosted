@@ -80,9 +80,8 @@ window.runThoughtSyncChecks = () => runThoughtSyncChecks(fixtureSyncStatus)
 window.runThoughtTagFocusChecks = runThoughtTagFocusChecks
 
 function TileHeaderSample({ fontSize }: { fontSize: number }) {
-  const [editing, setEditing] = useState(false)
   return <div data-sync-tile-font={fontSize} style={{ margin: 16, width: 430, background: "white" }}>
-    <TileHeader tile={syncTile} fontSize={fontSize} onDragDown={() => {}} editing={editing} setEditing={setEditing} />
+    <TileHeader tile={syncTile} fontSize={fontSize} onDragDown={() => {}} />
   </div>
 }
 
