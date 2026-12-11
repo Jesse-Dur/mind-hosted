@@ -15,7 +15,7 @@ export function runtimeVersions(manifest) {
   return { bun: versions.bun, pm2: versions.pm2 };
 }
 
-function replaceSymlink(filename, target) {
+export function replaceSymlink(filename, target) {
   fs.mkdirSync(path.dirname(filename), { recursive: true });
   const temporary = `${filename}.${randomUUID()}`;
   fs.symlinkSync(target, temporary);
@@ -26,11 +26,11 @@ function replaceSymlink(filename, target) {
   }
 }
 
-export async function waitForBackend() {
+export async function waitForBackend(port = 3000) {
   const deadline = Date.now() + 30_000;
   do {
     try {
-      const response = await fetch("http://127.0.0.1:3000/api/sync/pull", {
+      const response = await fetch(`http://127.0.0.1:${port}/api/sync/pull`, {
         signal: AbortSignal.timeout(2_000),
       });
       await response.body?.cancel();
@@ -41,6 +41,20 @@ export async function waitForBackend() {
     await new Promise((resolve) => setTimeout(resolve, 500));
   } while (Date.now() < deadline);
   throw new Error("Backend did not return its expected unauthenticated 401 within 30 seconds");
+}
+
+export function installRuntimePackages(directory, versions, run) {
+  if (!fs.existsSync(path.join(directory, ".ready"))) {
+    // Bootstrap through npm so the previously deployed Bun does not have to parse the new lockfile.
+    run("npm", ["exec", "--yes", `--package=bun@${versions.bun}`, "--", "bun", "install", "--frozen-lockfile"], { cwd: directory });
+  }
+  const bun = path.join(directory, "node_modules/.bin/bun");
+  const actualBun = String(run(bun, ["--version"], { stdio: "pipe" })).trim();
+  const actualPm2 = JSON.parse(fs.readFileSync(path.join(directory, "node_modules/pm2/package.json"))).version;
+  if (actualBun !== versions.bun || actualPm2 !== versions.pm2) {
+    throw new Error("Installed runtime versions do not match runtime/package.json");
+  }
+  return bun;
 }
 
 // The injected runner and paths let recovery be tested without sudo or a live VPS.
@@ -77,17 +91,9 @@ export async function deployRuntime({
   if (!fs.existsSync(path.join(release, ".ready"))) {
     fs.writeFileSync(path.join(release, "package.json"), manifestBytes);
     fs.writeFileSync(path.join(release, "bun.lock"), lockBytes);
-    // Bootstrap the proposed Bun via its exact npm version: an older installed
-    // Bun may not understand the lockfile format produced by a newer release.
-    run("npm", ["exec", "--yes", `--package=bun@${versions.bun}`, "--", "bun", "install", "--frozen-lockfile"], { cwd: release });
   }
-  const bun = path.join(release, "node_modules/.bin/bun");
+  const bun = installRuntimePackages(release, versions, run);
   const pm2 = path.join(release, "node_modules/.bin/pm2");
-  const actualBun = String(run(bun, ["--version"], { stdio: "pipe" })).trim();
-  const actualPm2 = JSON.parse(fs.readFileSync(path.join(release, "node_modules/pm2/package.json"))).version;
-  if (actualBun !== versions.bun || actualPm2 !== versions.pm2) {
-    throw new Error("Installed runtime versions do not match runtime/package.json");
-  }
   fs.writeFileSync(path.join(release, ".ready"), digest);
 
   // Stage both the runtime and locked app dependencies before restarting anything.

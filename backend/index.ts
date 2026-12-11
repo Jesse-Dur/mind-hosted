@@ -25,4 +25,8 @@ app.route("/api/sync", syncRoute)
 app.route("/api/billing", billingRoute)
 app.route("/api/preferences", preferencesRoute)
 
-export default { port: 3000, fetch: app.fetch }
+export default {
+  hostname: process.env.MIND_BACKEND_HOST,
+  port: Number(process.env.MIND_BACKEND_PORT ?? 3000),
+  fetch: app.fetch,
+}
