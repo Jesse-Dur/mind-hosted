@@ -3,7 +3,7 @@
   "private": true,
   "dependencies": {
     "bun": "1.4.4",
-    "pm2": "7.1.2"
+    "pm2": "7.1.4"
   },
   "overrides": {
     "ws": "8.23.1"
