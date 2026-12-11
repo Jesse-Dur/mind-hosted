@@ -5,5 +5,8 @@
     "bun": "1.4.4",
     "pm2": "7.1.2"
   },
+  "overrides": {
+    "ws": "8.23.1"
+  },
   "trustedDependencies": ["bun"]
 }
