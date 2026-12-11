@@ -138,7 +138,7 @@ On the VPS, `.github/scripts/deploy-runtime.mjs` installs locked runtime release
 
 The deployer saves the process list, atomically switches the Bun executable, and installs a systemd override that uses the managed PM2 on reboot. After restarting the process manager, it checks that the unauthenticated local sync endpoint returns its expected 401. If activation or health checks fail, it restores the previous runtime and service override and restarts the prior manager; the workflow reports failure even when recovery succeeds. This recovery does not revert application source or backend dependencies. The current and previous runtime releases are retained; older releases are removed after a successful deployment. The original global PM2 is retained as a bootstrap tool, while the service uses the repository-managed installation.
 
-When `PRODUCTION_ISOLATED_DEPLOYMENT=true`, GitHub Actions connects as `mind-deploy` using the `VPS_ISOLATED_SSH_KEY` and checks the SSH host key against `VPS_SSH_HOST_FINGERPRINT`. It stages the exact commit and locked dependencies under `/srv/mind/releases`, then restarts the fixed `mind-backend.service`. The service runs PM2 and Bun as `mind-app`, loads its configuration from `/etc/mind/backend.env`, and binds to `127.0.0.1:3000`. The deployment account can publish releases and restart that specific service. If the health check fails, deployment restores the previous application and runtime together. Database schema changes are handled separately from release rollback.
+When `PRODUCTION_ISOLATED_DEPLOYMENT=true`, GitHub Actions connects as `mind-deploy` using the `VPS_ISOLATED_SSH_KEY` and checks the SSH host key against `VPS_SSH_HOST_FINGERPRINT`. It stages the exact commit and locked dependencies under `/srv/mind/releases`, then restarts the fixed `mind-backend.service`. An initial healthy release must already be active before this deployment mode can run. The service runs PM2 and Bun as `mind-app`, loads its configuration from `/etc/mind/backend.env`, and binds to `127.0.0.1:3000`. The deployment account can publish releases and restart that specific service. If the health check fails, deployment restores the previous application and runtime together. Database schema changes are handled separately from release rollback.
 
 OS packages and Node are maintained through the VPS package manager. TLS renewal uses Certbot independently of dependency updates.
 
@@ -153,6 +153,8 @@ The VPS uses Certbot's Route 53 DNS challenge to renew `api.mind.durik.com.au`; 
 ## Self-hosting
 
 ### Prerequisites
+
+The backend listens on `127.0.0.1:3000` by default. Set `MIND_BACKEND_HOST` or `MIND_BACKEND_PORT` to use a different bind address or port.
 
 - **[Bun](https://bun.sh)** — use the version pinned in `runtime/package.json`
 - Node 22.12+ and npm for local development, PM2, and runtime tests

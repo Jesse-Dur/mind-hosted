@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import * as fs from "node:fs";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { installRuntimePackages, replaceSymlink, runtimeVersions, waitForBackend } from "./deploy-runtime.mjs";
 
@@ -19,8 +20,11 @@ export async function deployIsolatedRuntime({
   const release = path.join(releases, commit);
   const current = path.join(base, "current");
   const previous = path.join(base, "previous");
+  if (!prepareOnly && !fs.lstatSync(current, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    throw new Error("Activate and check an initial release before enabling automated isolated deployment");
+  }
   const active = prepareOnly ? null : fs.readlinkSync(current);
-  if (active && (!commitPattern.test(path.basename(active)) || path.dirname(active) !== releases)) {
+  if (active && (!commitPattern.test(path.basename(active)) || path.dirname(active) !== releases || !fs.statSync(active, { throwIfNoEntry: false })?.isDirectory())) {
     throw new Error("Current release must point to a commit under the managed release directory");
   }
   if (active) {
@@ -39,15 +43,25 @@ export async function deployIsolatedRuntime({
   if (fs.readFileSync(ready, "utf8") !== commit) throw new Error("The staged release marker does not match the commit");
   if (prepareOnly) return release;
 
-  const restart = () => run("sudo", ["-n", "/usr/bin/systemctl", "restart", "mind-backend.service"]);
+  async function restart() {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        run("sudo", ["-n", "/usr/bin/systemctl", "restart", "mind-backend.service"]);
+        return;
+      } catch (error) {
+        if (attempt === 3) throw error;
+        await delay(1000);
+      }
+    }
+  }
   replaceSymlink(current, release);
   try {
-    restart();
+    await restart();
     await healthy();
   } catch (error) {
     try {
       replaceSymlink(current, active);
-      restart();
+      await restart();
       await healthy();
     } catch (recoveryError) {
       throw new AggregateError([error, recoveryError], "Deployment and recovery both failed");

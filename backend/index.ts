@@ -26,7 +26,7 @@ app.route("/api/billing", billingRoute)
 app.route("/api/preferences", preferencesRoute)
 
 export default {
-  hostname: process.env.MIND_BACKEND_HOST,
+  hostname: process.env.MIND_BACKEND_HOST ?? "127.0.0.1",
   port: Number(process.env.MIND_BACKEND_PORT ?? 3000),
   fetch: app.fetch,
 }
