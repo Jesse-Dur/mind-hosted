@@ -1,0 +1,1 @@
+mind-deploy ALL=(root) NOPASSWD: /usr/bin/systemctl restart mind-backend.service
