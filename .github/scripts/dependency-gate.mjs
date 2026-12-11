@@ -9,6 +9,7 @@ export const MAINTAINER_LOGIN = "Jesse-Dur";
 export const TEST_CHECK_NAME = "Test suite";
 export const VERSION_CHECK_NAME = "Version policy";
 
+const DEPENDABOT_BOT_ID = 49699333;
 const AUTOMATION_LABEL_PREFIX = "automation/";
 const CLASSIFICATION_COMMENT_MARKER = "<!-- mind-dependency-classification:";
 const STATUS_COMMENT_MARKER = "<!-- mind-dependency-gate -->";
@@ -77,6 +78,10 @@ function normaliseUpdateLevel(updateType) {
     /version-update:semver-(patch|minor|major)/,
   );
   return match?.[1] ?? null;
+}
+
+export function isGitHubActionsEcosystem(ecosystem) {
+  return ecosystem === "github-actions" || ecosystem === "github_actions";
 }
 
 export function classifyPolicy(classification) {
@@ -283,6 +288,7 @@ export function kodyApprovalPolicy(pullRequest, repository, comments = []) {
 }
 
 export function trustedClassification(comments, headSha) {
+  let recovered = null;
   for (const comment of comments) {
     if (
       comment.user?.id !== GITHUB_ACTIONS_BOT_ID ||
@@ -304,15 +310,15 @@ export function trustedClassification(comments, headSha) {
 
     try {
       const classification = JSON.parse(comment.body.slice(jsonStart, jsonEnd));
-      if (classification.headSha === headSha) {
-        return classification;
-      }
+      if (classification.headSha !== headSha) continue;
+      if (classification.source !== "signed-commit") return classification;
+      recovered ??= classification;
     } catch {
       // Ignore malformed comments and fail closed.
     }
   }
 
-  return null;
+  return recovered;
 }
 
 export class GitHubApi {
@@ -400,7 +406,7 @@ async function classifyPullRequest(api, pullRequestNumber) {
   }
 
   const updateLevel = normaliseUpdateLevel(process.env.UPDATE_TYPE);
-  const packageEcosystem = process.env.PACKAGE_ECOSYSTEM;
+  const githubActions = isGitHubActionsEcosystem(process.env.PACKAGE_ECOSYSTEM);
   const alertState = process.env.ALERT_STATE;
   const securityLookupAvailable =
     process.env.SECURITY_LOOKUP_AVAILABLE === "true";
@@ -408,7 +414,7 @@ async function classifyPullRequest(api, pullRequestNumber) {
     headSha: pullRequest.head.sha,
     updateLevel: updateLevel ?? "unknown",
     security: alertState === "OPEN",
-    githubActions: packageEcosystem === "github-actions",
+    githubActions,
     securityLookupAvailable,
   };
 
@@ -418,7 +424,7 @@ async function classifyPullRequest(api, pullRequestNumber) {
     selectedLabels.push(LABELS[updateLevel]);
   }
 
-  if (packageEcosystem === "github-actions") {
+  if (githubActions) {
     selectedLabels.push(LABELS.actions);
   }
 
@@ -451,6 +457,45 @@ async function classifyPullRequest(api, pullRequestNumber) {
   await upsertClassificationComment(api, pullRequest, classification);
 }
 
+export function classificationFromSignedCommit(pullRequest, commit) {
+  const ecosystem = pullRequest.head.ref.split("/")[1];
+  const githubActions = isGitHubActionsEcosystem(ecosystem);
+  if (
+    (ecosystem !== "bun" && !githubActions) ||
+    pullRequest.commits !== 1 ||
+    pullRequest.user.id !== DEPENDABOT_BOT_ID ||
+    commit.sha !== pullRequest.head.sha ||
+    commit.author?.login !== "dependabot[bot]" ||
+    commit.author?.id !== DEPENDABOT_BOT_ID ||
+    commit.committer?.login !== "web-flow" ||
+    commit.commit?.verification?.verified !== true
+  ) {
+    return null;
+  }
+
+  // Read only the structured metadata in the GitHub-signed commit. The PR
+  // title and body are editable and cannot authorize an automatic merge.
+  const metadata = commit.commit.message?.match(/^---\r?\n(updated-dependencies:\r?\n[\s\S]*?)^\.\.\.$/m)?.[1];
+  if (!metadata) return null;
+  const [header, ...dependencies] = metadata.split(/^- dependency-name: [^\r\n]+\r?\n/m);
+  if (header.trim() !== "updated-dependencies:" || !dependencies.length) return null;
+
+  const levels = dependencies.map((dependency) => {
+    const matches = [...dependency.matchAll(/^  update-type: version-update:semver-(patch|minor|major)\r?$/gm)];
+    return matches.length === 1 ? matches[0][1] : null;
+  });
+  if (levels.includes(null)) return null;
+
+  return {
+    headSha: pullRequest.head.sha,
+    source: "signed-commit",
+    updateLevel: ["major", "minor", "patch"].find((level) => levels.includes(level)),
+    security: false,
+    githubActions,
+    securityLookupAvailable: false,
+  };
+}
+
 export async function upsertClassificationComment(api, pullRequest, classification) {
   const classificationJson = JSON.stringify(classification);
   const classificationName = classification.githubActions
@@ -462,10 +507,10 @@ export async function upsertClassificationComment(api, pullRequest, classificati
 Dependency automation classified revision \`${pullRequest.head.sha.slice(0, 7)}\` as **${classificationName}**.`;
   const comments = await api.paginate(`/issues/${pullRequest.number}/comments`);
   const existingComment = comments.find(
-    (comment) =>
-      comment.user?.id === GITHUB_ACTIONS_BOT_ID &&
-      comment.user?.login === GITHUB_ACTIONS_BOT_LOGIN &&
-      trustedClassification([comment], classification.headSha),
+    (comment) => {
+      const existing = trustedClassification([comment], classification.headSha);
+      return existing && existing.source === classification.source;
+    },
   );
 
   if (existingComment?.body === completeBody) {
@@ -707,7 +752,7 @@ export async function mergeCurrentRevision(api, pullRequest, policy, testedBaseS
 async function processPullRequest(
   api,
   pullRequestNumber,
-  { allowMerge },
+  { allowMerge, classification: cachedClassification, listedHeadSha },
 ) {
   const initialPullRequest = await api.request(`/pulls/${pullRequestNumber}`);
 
@@ -720,14 +765,26 @@ async function processPullRequest(
     return "blocked";
   }
 
-  const classificationComments = await api.paginate(
-    `/issues/${initialPullRequest.number}/comments`,
-  );
-  const classification = trustedClassification(
-    classificationComments,
-    initialPullRequest.head.sha,
-  );
-  if (!classification) return "blocked";
+  let classification = cachedClassification;
+  if (listedHeadSha !== initialPullRequest.head.sha) {
+    const comments = await api.paginate(`/issues/${pullRequestNumber}/comments`);
+    classification = trustedClassification(comments, initialPullRequest.head.sha);
+  }
+  if (!classification && initialPullRequest.commits === 1) {
+    const commit = await api.request(`/commits/${initialPullRequest.head.sha}`);
+    classification = classificationFromSignedCommit(initialPullRequest, commit);
+    if (classification) {
+      await upsertClassificationComment(api, initialPullRequest, classification);
+      console.log(`Recovered classification for #${pullRequestNumber} from its signed Dependabot commit.`);
+    }
+  }
+  if (!classification) {
+    await assignMaintainer(api, initialPullRequest);
+    await upsertStatusComment(api, pullRequestNumber, `### Dependency gate: classification required
+
+Could not verify dependency metadata for revision \`${initialPullRequest.head.sha.slice(0, 7)}\`. Review the classification workflow runs for this revision. @${MAINTAINER_LOGIN}`);
+    return "blocked";
+  }
   const policy = classifyPolicy(classification);
 
   // Do not add a fallback PR warning comment here. Statuses are scoped to the
@@ -817,20 +874,20 @@ export async function runGate(api, {
     const comments = await api.paginate(`/issues/${pullRequest.number}/comments`);
     const classification = trustedClassification(comments, pullRequest.head.sha);
     const automatic = classifyPolicy(classification).autoMerge;
-    return { pullRequest, priority: automatic ? 0 : 1 };
+    return { pullRequest, classification, priority: automatic ? 0 : 1 };
   }));
-  const pullRequestNumbers = classified.sort((left, right) => left.priority - right.priority ||
-    new Date(left.pullRequest.created_at) - new Date(right.pullRequest.created_at))
-    .map(({ pullRequest }) => pullRequest.number);
+  classified.sort((left, right) => left.priority - right.priority ||
+    new Date(left.pullRequest.created_at) - new Date(right.pullRequest.created_at));
 
-  for (const pullRequestNumber of pullRequestNumbers) {
+  for (const { pullRequest, classification } of classified) {
+    const pullRequestNumber = pullRequest.number;
     try {
       const result = await processPullRequest(api, pullRequestNumber, {
         allowMerge,
+        classification,
+        listedHeadSha: pullRequest.head.sha,
       });
-      // One active update at a time; real failures and manual approvals do not
-      // hold up unrelated updates. The next event or schedule resumes the gate.
-      if (["waiting", "merged", "stale"].includes(result)) break;
+      if (result === "merged") break;
     } catch (error) {
       failures += 1;
       console.error(

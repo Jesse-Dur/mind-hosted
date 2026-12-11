@@ -73,6 +73,20 @@ jobs:
       - name: Install proposed runtime packages
         working-directory: runtime
         run: bun install --frozen-lockfile
+      - name: Verify both packaged Bun executables
+        working-directory: runtime
+        env:
+          EXPECTED_BUN: ${{ steps.runtime.outputs.bun }}
+        run: |
+          test "$(./node_modules/.bin/bun --version)" = "$EXPECTED_BUN"
+          test "$(./node_modules/.bin/bunx --version)" = "$EXPECTED_BUN"
+      - name: Audit locked runtime dependencies
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]] ||
+             ! git diff --quiet HEAD^1 HEAD -- runtime .github/workflows/ci.yml; then
+            cd runtime
+            ./node_modules/.bin/bun audit
+          fi
       - name: Use the packaged Bun and PM2
         run: echo "$GITHUB_WORKSPACE/runtime/node_modules/.bin" >> "$GITHUB_PATH"
       - name: Install backend dependencies

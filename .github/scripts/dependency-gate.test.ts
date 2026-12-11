@@ -7,12 +7,14 @@ import {
   KODY_BOT_ID,
   KODY_BOT_LOGIN,
   KODY_STATUS_CONTEXT,
+  classificationFromSignedCommit,
   classifyPolicy,
   currentKodyReviewOutcome,
   currentReviewState,
   currentRevisionTime,
   dispatchMergedDeployment,
   hasCurrentApproval,
+  isGitHubActionsEcosystem,
   kodyApprovalPolicy,
   kodyApprovalStatus,
   kodyCommitStatus,
@@ -27,6 +29,12 @@ import {
 } from "./dependency-gate.mjs";
 
 describe("dependency policy classification", () => {
+  test("recognizes the Actions ecosystem spelling emitted by fetch-metadata", () => {
+    expect(isGitHubActionsEcosystem("github_actions")).toBe(true);
+    expect(isGitHubActionsEcosystem("github-actions")).toBe(true);
+    expect(isGitHubActionsEcosystem("bun")).toBe(false);
+  });
+
   test("auto-merges routine patches and minors", () => {
     expect(classifyPolicy({ updateLevel: "patch" })).toEqual({
       kind: "patch",
@@ -910,10 +918,85 @@ describe("final merge revalidation", () => {
   });
 });
 
+function signedDependencyCommit(headSha: string) {
+  return {
+    sha: headSha,
+    author: { login: "dependabot[bot]", id: 49699333 },
+    committer: { login: "web-flow" },
+    commit: {
+      verification: { verified: true },
+      message: `Bump bundled dependencies
+
+---
+updated-dependencies:
+- dependency-name: hono
+  dependency-version: 4.13.23
+  update-type: version-update:semver-patch
+- dependency-name: fake-indexeddb
+  dependency-version: 6.2.9
+  update-type: version-update:semver-minor
+...
+
+Signed-off-by: dependabot[bot] <support@github.com>`,
+    },
+  };
+}
+
+describe("signed-commit classification recovery", () => {
+  const headSha = "dependency-head";
+  const commit = signedDependencyCommit(headSha);
+  const pullRequest = { commits: 1, user: commit.author, head: { sha: headSha, ref: "dependabot/bun/patches" } };
+
+  test("uses the highest update level and leaves security unverified", () => {
+    expect(classificationFromSignedCommit(pullRequest, commit)).toEqual({
+      headSha,
+      source: "signed-commit",
+      updateLevel: "minor",
+      security: false,
+      githubActions: false,
+      securityLookupAvailable: false,
+    });
+    const actions = { ...pullRequest, head: { sha: headSha, ref: "dependabot/github_actions/actions/setup-node-7.2.0" } };
+    expect(classifyPolicy(classificationFromSignedCommit(actions, commit)).autoMerge).toBe(false);
+  });
+
+  test("rejects mixed history, another revision, and unsigned or non-GitHub commits", () => {
+    expect(classificationFromSignedCommit({ ...pullRequest, commits: 2 }, commit)).toBeNull();
+    expect(classificationFromSignedCommit(pullRequest, { ...commit, sha: "old-head" })).toBeNull();
+    expect(classificationFromSignedCommit(pullRequest, { ...commit, committer: { login: "another-user" } })).toBeNull();
+    expect(classificationFromSignedCommit(pullRequest, {
+      ...commit, commit: { ...commit.commit, verification: { verified: false } },
+    })).toBeNull();
+  });
+
+  test("rejects grouped metadata with an unknown update level", () => {
+    expect(classificationFromSignedCommit(pullRequest, {
+      ...commit, commit: { ...commit.commit, message: commit.commit.message.replace("semver-minor", "unknown") },
+    })).toBeNull();
+  });
+
+  test("prefers the standard classification when both sources have classified the revision", () => {
+    const recovered = classificationFromSignedCommit(pullRequest, commit);
+    const standard = { headSha, updateLevel: "minor", security: true, securityLookupAvailable: true };
+    const comments = [recovered, standard].map(classification => ({
+      user: { id: GITHUB_ACTIONS_BOT_ID, login: GITHUB_ACTIONS_BOT_LOGIN },
+      body: `<!-- mind-dependency-classification:${JSON.stringify(classification)} -->`,
+    }));
+    expect(trustedClassification(comments, headSha)).toEqual(standard);
+  });
+});
+
 describe("sequential dependency processing without version preparation", () => {
-  function fixture({ failed = false, pending = true, review = "APPROVED", comparisonBase = "main-sha", kodyRunning = false } = {}) {
+  function fixture({
+    failed = false,
+    pendingOldest = false,
+    review = "APPROVED",
+    staleOldest = false,
+    kodyRunning = false,
+    missingClassification = false,
+  } = {}) {
     const candidates = [11, 10].map((number) => ({
-      number, state: "open", draft: false, user: { login: "dependabot[bot]" },
+      number, state: "open", draft: false, commits: 1, user: { login: "dependabot[bot]", id: 49699333 },
       created_at: `2026-11-07T00:${number}:00Z`, assignees: [],
       base: { ref: "main", sha: "cached-pr-base" },
       head: { sha: `head-${number}`, ref: `dependabot/bun/example-${number}`, repo: { full_name: "owner/mind" } },
@@ -931,16 +1014,21 @@ describe("sequential dependency processing without version preparation", () => {
         const candidate = candidates.find((pr) => path === `/pulls/${pr.number}`);
         if (candidate) { visited.add(candidate.number); return candidate; }
         if (path === "/git/ref/heads/main") return { object: { sha: "main-sha" } };
-        if (path.startsWith("/compare/")) return { status: "ahead", merge_base_commit: { sha: comparisonBase } };
+        if (path.startsWith("/compare/")) {
+          const stale = staleOldest && path.endsWith("...head-10");
+          return { status: stale ? "diverged" : "ahead", merge_base_commit: { sha: stale ? "old-main-sha" : "main-sha" } };
+        }
         if (/^\/commits\/head-\d+\/check-runs/.test(path)) return { check_runs: [
           ...["Test suite", "Version policy"].map((name) => ({
-            name, app: { slug: "github-actions" }, status: pending || path.includes("head-11") ? "in_progress" : "completed", conclusion: failed ? "failure" : "success",
+            name, app: { slug: "github-actions" },
+            status: pendingOldest && path.includes("head-10") ? "in_progress" : "completed",
+            conclusion: failed ? "failure" : "success",
           })),
           ...(kodyRunning ? [{ name: "Kody Code Review", app: { slug: "kody-ai", id: 413034 }, status: "in_progress", conclusion: null }] : []),
         ] };
-        if (/^\/commits\/head-\d+$/.test(path)) return {};
+        if (/^\/commits\/head-\d+$/.test(path)) return signedDependencyCommit(path.split("/").at(-1)!);
         if (path.startsWith("/statuses/")) return {};
-        if (path === "/pulls/10/merge") return { merged: true };
+        if (/^\/pulls\/\d+\/merge$/.test(path)) return { merged: true };
         if (path.startsWith("/git/refs/heads/") || path === "/actions/workflows/deploy-backend.yml/dispatches") return {};
         if (/^\/issues\/\d+\/(assignees|comments)$/.test(path)) return {};
         throw new Error(`Unexpected API call ${path}`);
@@ -948,7 +1036,9 @@ describe("sequential dependency processing without version preparation", () => {
       async paginate(path: string): Promise<any[]> {
         if (path.startsWith("/pulls?")) return candidates;
         for (const pr of candidates) {
-          if (path === `/issues/${pr.number}/comments`) return comments.get(pr.number)!;
+          if (path === `/issues/${pr.number}/comments`) {
+            return missingClassification && pr.number === 10 ? [] : comments.get(pr.number)!;
+          }
           if (path === `/issues/${pr.number}/timeline`) return [];
           if (path === `/pulls/${pr.number}/reviews`) return [{
             user: { id: KODY_BOT_ID, login: KODY_BOT_LOGIN }, commit_id: pr.head.sha, state: review,
@@ -961,51 +1051,62 @@ describe("sequential dependency processing without version preparation", () => {
     return { api, visited, requests };
   }
 
-  test("waits for the oldest automatic PR's checks without pushing a preparation commit", async () => {
-    const f = fixture();
+  test("merges the next ready update while the oldest PR's CI is still running", async () => {
+    const f = fixture({ pendingOldest: true });
     await runGate(f.api, { requestedPullRequest: 0, allowMerge: true });
-    expect([...f.visited]).toEqual([10]);
-    expect(f.requests.some(({ path }) => path.endsWith("/merge"))).toBe(false);
+    expect([...f.visited]).toEqual([10, 11]);
+    expect(f.requests.filter(({ path }) => path.endsWith("/merge")).map(({ path }) => path)).toEqual(["/pulls/11/merge"]);
   });
 
   test("a real test failure leaves that PR open and allows another update to proceed", async () => {
-    const f = fixture({ pending: false, failed: true });
+    const f = fixture({ failed: true });
     await runGate(f.api, { requestedPullRequest: 0, allowMerge: true });
     expect([...f.visited]).toEqual([10, 11]);
     expect(f.requests.some(({ path }) => path.endsWith("/merge"))).toBe(false);
   });
 
   test("verify-only mode never merges even with passing checks and approval", async () => {
-    const f = fixture({ pending: false });
+    const f = fixture();
     await runGate(f.api, { requestedPullRequest: 0, allowMerge: false });
-    expect([...f.visited]).toEqual([10]);
+    expect([...f.visited]).toEqual([10, 11]);
     expect(f.requests.some(({ path }) => path.endsWith("/merge"))).toBe(false);
   });
 
   test("merges only one ready update without requiring App credentials", async () => {
-    const f = fixture({ pending: false });
+    const f = fixture();
     await runGate(f.api, { requestedPullRequest: 0, allowMerge: true });
     expect([...f.visited]).toEqual([10]);
     expect(f.requests.filter(({ path }) => path.endsWith("/merge"))).toHaveLength(1);
   });
 
   test("review findings prevent merging without holding up unrelated updates", async () => {
-    const f = fixture({ pending: false, review: "COMMENTED" });
+    const f = fixture({ review: "COMMENTED" });
     await runGate(f.api, { requestedPullRequest: 0, allowMerge: true });
     expect([...f.visited]).toEqual([10, 11]);
     expect(f.requests.some(({ path }) => path.endsWith("/merge"))).toBe(false);
   });
 
-  test("stale branches wait for Dependabot to refresh against live main", async () => {
-    const f = fixture({ pending: false, comparisonBase: "old-main-sha" });
+  test("skips the stale oldest branch and merges only the up-to-date approved head", async () => {
+    const f = fixture({ staleOldest: true });
     await runGate(f.api, { requestedPullRequest: 0, allowMerge: true });
+    expect([...f.visited]).toEqual([10, 11]);
+    expect(f.requests.some(({ path }) => path.includes("head-10/check-runs"))).toBe(false);
+    const merges = f.requests.filter(({ path }) => path.endsWith("/merge"));
+    expect(merges.map(({ path, options }) => [path, options.body.sha])).toEqual([["/pulls/11/merge", "head-11"]]);
+  });
+
+  test("recovers a missed classification without relying on the PR event", async () => {
+    const f = fixture({ missingClassification: true });
+    await runGate(f.api, { requestedPullRequest: 10, allowMerge: false });
+    const comment = f.requests.find(({ path }) => path === "/issues/10/comments");
+    expect(comment?.options.body.body).toContain('"source":"signed-commit"');
+    expect(comment?.options.body.body).toContain('"headSha":"head-10"');
     expect(f.requests.some(({ path }) => path.endsWith("/merge"))).toBe(false);
-    expect(f.requests.some(({ path }) => path.includes("/check-runs"))).toBe(false);
   });
 
   test("the hosted Kody check suppresses a duplicate review request while it is in progress", async () => {
     const f = fixture({ review: "PENDING", kodyRunning: true });
-    await runGate(f.api, { requestedPullRequest: 0, allowMerge: true });
+    await runGate(f.api, { requestedPullRequest: 10, allowMerge: true });
     expect(f.requests.some(({ path, options }) => path === "/issues/10/comments" && options?.method === "POST")).toBe(false);
     expect([...f.visited]).toEqual([10]);
   });

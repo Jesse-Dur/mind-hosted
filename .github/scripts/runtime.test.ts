@@ -8,6 +8,28 @@ const repo = path.resolve(import.meta.dir, "../..")
 const manifest = JSON.parse(fs.readFileSync(path.join(repo, "runtime/package.json"), "utf8"))
 const versions = runtimeVersions(manifest)
 
+test("the locked Bun preserves the installer and Linux platform metadata", () => {
+  const { packages } = Bun.JSONC.parse(fs.readFileSync(path.join(repo, "runtime/bun.lock"), "utf8")) as {
+    packages: Record<string, [string, string, { hasInstallScript?: boolean; libc?: string }]>
+  }
+  expect(packages.bun?.[2].hasInstallScript).toBe(true)
+  for (const architecture of ["x64", "aarch64"]) {
+    const linuxPackage = `@oven/bun-linux-${architecture}`
+    expect(packages[linuxPackage]?.[2].libc).toBe("glibc")
+    expect(packages[`${linuxPackage}-musl`]?.[2].libc).toBe("musl")
+  }
+})
+
+test("the backend lockfile resolves one @clerk/backend version", () => {
+  const { packages } = Bun.JSONC.parse(fs.readFileSync(path.join(repo, "bun.lock"), "utf8")) as {
+    packages: Record<string, [string, ...unknown[]]>
+  }
+  const clerkVersions = new Set(Object.values(packages)
+    .map(([resolution]) => resolution)
+    .filter(resolution => resolution.startsWith("@clerk/backend@")))
+  expect(clerkVersions.size).toBe(1)
+})
+
 describe("managed runtime deployment", () => {
   function fixture({ migrated = false, failInstall = false, failAppInstall = false, badVersion = false, failedHealth = false, failRestart = false } = {}) {
     const root = fs.mkdtempSync(path.join(tmpdir(), "mind-runtime-deployment-"))
