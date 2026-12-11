@@ -49,12 +49,17 @@ jobs:
             [[ $1 =~ ^[0-9a-f]{40}$ ]]
             cd /srv/mind/repository
             git fetch origin main
-            git merge-base --is-ancestor "$1" origin/main
+            test "$(git rev-parse origin/main)" = "$1"
             stage=$(mktemp -d /srv/mind/stage.XXXXXX)
             trap 'rm -rf -- "$stage"' EXIT
             chmod 0755 "$stage"
             git archive "$1" | tar -x -C "$stage"
             cd "$stage"
+            /usr/bin/node .github/scripts/deploy-isolated-runtime.mjs "$1" --prepare-only
+            cd /srv/mind/repository
+            git fetch origin main
+            test "$(git rev-parse origin/main)" = "$1"
+            cd "/srv/mind/releases/$1"
             /usr/bin/node .github/scripts/deploy-isolated-runtime.mjs "$1"
             DEPLOY
 
