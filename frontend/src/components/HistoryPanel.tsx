@@ -120,6 +120,7 @@ export function HistoryPanel() {
   const syncIssues = syncActivity.filter((activity) => activity.state === "error" || activity.state === "local_only")
   const hasSyncIssues = syncIssues.length > 0
   const showingIssues = issuesOnly && hasSyncIssues
+  const loadingMore = !showingIssues && (historyLoadingMore || syncActivityLoadingMore)
   const feed = buildHistoryFeed(events, syncActivity, showingIssues)
   const loadMoreMarkerIndex = Math.max(0, feed.length - 25)
   const latestSyncedAt = syncActivity.reduce((latest, activity) => activity.state === "synced" ? Math.max(latest, activity.updatedAt) : latest, syncLastAcknowledgedAt)
@@ -216,11 +217,10 @@ export function HistoryPanel() {
         )
       })}
       {feed.length === 0 && <div ref={!showingIssues ? loadMoreMarker : undefined} aria-hidden="true" style={{ height: 1, flexShrink: 0 }} />}
-      {!showingIssues && (historyLoadingMore || syncActivityLoadingMore) && (
-        <div role="status" aria-label="Loading more history" style={{ display: "flex", justifyContent: "center", padding: "12px 0" }}>
-          <SavingSpinner />
-        </div>
-      )}
+      <div className="history-loader" role={loadingMore ? "status" : undefined} aria-label={loadingMore ? "Loading more history" : undefined}
+        style={{ display: "flex", justifyContent: "center" }}>
+        <SavingSpinner active={loadingMore} />
+      </div>
     </div>
   )
 }

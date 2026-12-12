@@ -9,22 +9,22 @@ const CONFIG = {
 }
 
 export function AiStatusPill() {
-  const { aiStatus } = useStore()
+  const aiStatus = useStore((state) => state.aiStatus)
   const [expanded, setExpanded] = useState(false)
-  const [displayStatus, setDisplayStatus] = useState(aiStatus)
+  const [spinnerVisible, setSpinnerVisible] = useState(false)
+  const busy = aiStatus !== "idle"
 
   useEffect(() => {
-    let t: ReturnType<typeof setTimeout>
-    if (aiStatus === "idle") {
-      t = setTimeout(() => { setExpanded(false); setDisplayStatus("idle") }, 600)
-    } else {
-      setExpanded(false)
-      t = setTimeout(() => { setDisplayStatus(aiStatus); setExpanded(true) }, 250)
+    if (!busy) {
+      if (!spinnerVisible) setExpanded(false)
+      return
     }
-    return () => clearTimeout(t)
-  }, [aiStatus])
+    if (expanded) return
+    const timer = setTimeout(() => setExpanded(true), 250)
+    return () => clearTimeout(timer)
+  }, [busy, expanded, spinnerVisible])
 
-  const { color, label, spinner } = CONFIG[displayStatus]
+  const { color, label, spinner } = CONFIG[aiStatus]
 
   return (
     <div style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", height: 18, width: expanded ? "auto" : 12, minWidth: 12 }}>
@@ -48,8 +48,8 @@ export function AiStatusPill() {
           pointerEvents: "none",
           display: "inline-flex", alignItems: "center", gap: 4,
         }}>
-          {spinner && <SavingSpinner />}
-          {label}
+          <SavingSpinner active={expanded && spinner} onVisibilityChange={setSpinnerVisible} />
+          {expanded && label}
         </span>
       </div>
       <style>{`@keyframes aiPulse { 0%,100% { opacity:1 } 50% { opacity:0.4 } }`}</style>
