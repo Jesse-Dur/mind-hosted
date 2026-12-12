@@ -222,6 +222,26 @@ test("thought tags keep the popover open for trigger and panel presses when DOM 
 const canvas = { id: 1, name: "Sample", sort_order: 0, is_favourite: false, created_at: "" }
 const tile = { id: 1, canvas_id: 1, title: "Sample", x: 0, y: 0, width: 200, height: 120, importance: 0, visible: true, created_at: "" }
 
+test("switching mobile tiles doesn't carry a pending spinner to an unrelated header", async () => {
+  reduceMotion = false
+  const { syncEntityStatuses } = useStore.getState()
+  const key = "tile:first"
+  const show = (id: number, client_id: string) => act(() => root.render(
+    <MobileFocusedTile tile={{ ...tile, id, client_id }} thoughts={[]} onFocusTarget={() => {}} />,
+  ))
+  try {
+    useStore.setState({ syncEntityStatuses: new Map([[key, {
+      key, entityType: "tile", clientId: "first", state: "pending", opId: null, action: null, error: null, updatedAt: 1,
+    }]]) })
+    await show(1, "first")
+    expect(host.querySelector(".saving-spinner")).not.toBeNull()
+    await show(2, "second")
+    expect(host.querySelector(".saving-spinner")).toBeNull()
+  } finally {
+    await act(() => { root.render(null); useStore.setState({ syncEntityStatuses }) })
+  }
+})
+
 test("the portaled delete dialog closes only on a backdrop press", async () => {
   const close = mock(() => {})
   await act(() => root.render(<DeleteDialog title="Delete sample?" message="Sample tile" deleteLabel="Delete" onClose={close} onDelete={() => {}} />))
