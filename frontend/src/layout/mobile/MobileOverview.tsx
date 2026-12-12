@@ -420,7 +420,14 @@ export function MobileOverview({ focusedTileId, onFocusTile }: { focusedTileId: 
         </div>}
       </div>
       {dragFeedback.thoughtDragging && <div style={{ position: "absolute", right: 9, bottom: 7, padding: "3px 7px", background: "rgba(109,40,217,.86)", color: "#fff", borderRadius: 99, fontSize: 10, pointerEvents: "none", userSelect: "none", WebkitUserSelect: "none" }}>Drop onto a tile</div>}
-      {!draggingCanvas && <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={addDefaultTile} aria-label="Add tile" style={{ position: "absolute", right: 10, bottom: 9, zIndex: 8, width: 38, height: 38, borderRadius: 20, border: 0, background: "#1a1a1a", color: "#fff", fontSize: 24, lineHeight: 1, display: "grid", placeItems: "center", boxShadow: "0 5px 16px rgba(0,0,0,.2)" }}>+</button>}
+      {!draggingCanvas && (
+        <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={addDefaultTile} aria-label="Add tile"
+          style={{ position: "absolute", right: 10, bottom: 9, zIndex: 8, width: 38, height: 38, borderRadius: 20, border: 0, padding: 0, appearance: "none", background: "#1a1a1a", color: "#fff", display: "flex", alignItems: "center", justifyContent: "center", boxShadow: "0 5px 16px rgba(0,0,0,.2)" }}>
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" style={{ pointerEvents: "none" }}>
+            <path d="M2 8h12M8 2v12" fill="none" stroke="currentColor" strokeWidth="2.25" />
+          </svg>
+        </button>
+      )}
       {undo && <MobileUndoToast onDismiss={() => setUndo(null)} onUndo={undoLastChange} />}
     </div>
   )

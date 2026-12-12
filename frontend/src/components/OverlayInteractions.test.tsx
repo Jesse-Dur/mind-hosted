@@ -11,13 +11,19 @@ for (const name of ["window", "document", "navigator", "localStorage", "Element"
 }
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const matchMedia = browser.matchMedia.bind(browser)
+let reduceMotion = true
 browser.matchMedia = (query) => {
   const result = matchMedia(query)
-  if (query === "(prefers-reduced-motion: reduce)") Object.defineProperty(result, "matches", { value: true })
+  if (query === "(prefers-reduced-motion: reduce)") Object.defineProperty(result, "matches", { value: reduceMotion })
   return result
 }
 
 const { createRoot } = await import("react-dom/client")
+const { AiStatusPill } = await import("./AiStatusPill")
+const { HistoryPanel } = await import("./HistoryPanel")
+const { MicButton } = await import("./MicButton")
+const { SPINNER_EXIT_MS, createSpinnerMotion } = await import("./spinnerMotion")
+const { SyncStatusDot } = await import("./SyncStatusDot")
 const { ThoughtTags } = await import("./ThoughtTags")
 const { DeleteDialog } = await import("./DeleteDialog")
 const { MobileFocusedTile } = await import("../layout/mobile/MobileFocusedTile")
@@ -41,6 +47,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(() => root.unmount())
   host.remove()
+  reduceMotion = true
 })
 
 async function press(target: Element) {
@@ -49,6 +56,152 @@ async function press(target: Element) {
     await Bun.sleep(10)
   })
 }
+
+test("the dark arc grows from the moving grey tip and crosses noon at spin speed", () => {
+  for (const speed of [0.25, 1, 2]) {
+    const advance = createSpinnerMotion(true)
+    const overlap = advance(350, true, speed)
+    expect(overlap.head).toBe(overlap.ring)
+    expect(overlap.length).toBeGreaterThan(0)
+    expect(overlap.opacity).toBeGreaterThan(0)
+    expect(overlap.opacity).toBeLessThan(1)
+    const before = advance(49.99, true, speed)
+    const noon = advance(0.01, true, speed)
+    const after = advance(0.01, true, speed)
+    expect(noon.head).toBeCloseTo(1, 8)
+    expect((noon.head - before.head) * 70000).toBeCloseTo(speed, 3)
+    expect((after.head - noon.head) * 70000).toBeCloseTo(speed, 3)
+    expect(advance(180, true, speed).length).toBe(0.25)
+  }
+})
+
+test("the dark stroke grows only forwards at every spin speed, including when work resumes", () => {
+  for (const speed of [0.25, 0.5, 1, 2]) {
+    const advance = createSpinnerMotion(true)
+    const marker = advance(325, true, speed)
+    let frame = advance(75, true, speed)
+    expect(frame.length).toBe(marker.length)
+    for (const restarting of [false, true]) {
+      if (restarting) {
+        advance(520, false, speed)
+        frame = advance(0, true, speed)
+      }
+      const tail = frame.head - frame.length
+      for (let ms = 10; ms <= 180; ms += 10) {
+        const next = advance(10, true, speed)
+        expect(next.head - next.length).toBeCloseTo(tail + ms * speed / 700, 8)
+        expect(next.head).toBeGreaterThan(frame.head)
+        expect(next.length).toBeGreaterThanOrEqual(frame.length)
+        frame = next
+      }
+      expect(frame.length).toBe(0.25)
+    }
+  }
+})
+
+test("the arc ends at noon before the ring unwinds; new work restores either stroke in place", () => {
+  for (const elapsed of [225, 540]) {
+    const advance = createSpinnerMotion(true)
+    advance(700, true)
+    const exiting = advance(elapsed, false)
+    if (elapsed < 330) {
+      expect(exiting.length).toBeGreaterThan(0)
+      expect(exiting.length).toBeLessThan(0.25)
+      expect(exiting.ring).toBe(1)
+    } else {
+      expect(exiting.length).toBe(0)
+      expect(exiting.head % 1).toBeCloseTo(0)
+      expect(exiting.ring).toBeLessThan(1)
+    }
+    expect(advance(0, true)).toEqual(exiting)
+    expect(advance(180, true)).toMatchObject({ ring: 1, length: 0.25 })
+    expect(advance(SPINNER_EXIT_MS, false)).toMatchObject({ ring: 0, length: 0 })
+  }
+})
+
+test("save indicators interrupt an exit, clear without an acknowledgement and yield to attention markers", async () => {
+  reduceMotion = false
+  const show = (state?: "pending" | "synced" | "error" | "local_only") =>
+    act(() => root.render(<SyncStatusDot entities={[]} fallbackState={state} fontSize={24} />))
+  await show("pending")
+  const spinner = host.querySelector(".saving-spinner")!
+  await show("synced")
+  expect(spinner.getAttribute("width")).toBe("22")
+  expect(spinner.getAttribute("data-active")).toBe("false")
+  await show("pending")
+  await act(() => Bun.sleep(SPINNER_EXIT_MS + 80))
+  expect(host.querySelector(".saving-spinner")).toBe(spinner)
+  expect(spinner.getAttribute("data-active")).toBe("true")
+
+  await show()
+  expect(spinner.getAttribute("data-active")).toBe("false")
+  expect(host.querySelector('[aria-label="Synced"]')).toBeNull()
+  await act(() => Bun.sleep(SPINNER_EXIT_MS + 80))
+  expect(host.querySelector("button")).toBeNull()
+
+  for (const state of ["error", "local_only"] as const) {
+    await show("pending")
+    await show(state)
+    expect(host.querySelector(".saving-spinner")).toBeNull()
+    expect(host.querySelector("button")?.getAttribute("aria-label")).toBe(state === "error" ? "Failed to sync" : "Only on this device")
+  }
+})
+
+test("an acknowledgement alone unwinds once; reduced motion releases the slot immediately", async () => {
+  reduceMotion = false
+  const show = (state: "pending" | "synced") => act(() => root.render(<SyncStatusDot entities={[]} fallbackState={state} />))
+  await show("synced")
+  expect(host.querySelector('.saving-spinner[data-active="false"]')).not.toBeNull()
+  await act(() => Bun.sleep(SPINNER_EXIT_MS + 80))
+  await show("synced")
+  expect(host.querySelector("button")).toBeNull()
+  reduceMotion = true
+  await show("pending")
+  await show("synced")
+  expect(host.querySelector("button")).toBeNull()
+})
+
+test("AI and History update their status while the transcription ring unwinds around the mic", async () => {
+  reduceMotion = false
+  const previous = useStore.getState()
+  const show = (aiStatus: "processing" | "queued" | "idle", micState: "transcribing" | "idle" | "loading") => act(() => {
+    useStore.setState({ aiStatus, historyLoadingMore: aiStatus === "processing", refreshSyncStatuses: async () => {} })
+    root.render(<><HistoryPanel /><AiStatusPill /><MicButton micState={micState} onMicClick={() => {}} /></>)
+  })
+  try {
+    await show("processing", "transcribing")
+    await act(() => Bun.sleep(275))
+    const spinners = [...host.querySelectorAll('.saving-spinner[data-active="true"]')]
+    expect(spinners).toHaveLength(3)
+    expect(host.querySelector('[aria-label="Loading more history"]')).not.toBeNull()
+    const mic = host.querySelector<HTMLButtonElement>('[aria-label="Voice input"]')!
+    const icon = mic.querySelector('svg[width="14"]')!
+    expect(icon).not.toBeNull()
+    expect(mic.disabled).toBe(true)
+    expect(mic.querySelector('.saving-spinner circle')?.getAttribute("r")).toBe("13")
+    expect(mic.querySelector('.saving-spinner circle')?.getAttribute("stroke-width")).toBe("2")
+    await show("queued", "idle")
+    expect(host.textContent).toContain("In Queue...")
+    expect(host.textContent).not.toContain("Processing...")
+    expect(host.querySelector('[aria-label="Loading more history"]')).toBeNull()
+    expect(mic.disabled).toBe(false)
+    expect(mic.querySelector('svg[width="14"]')).toBe(icon)
+    for (const spinner of spinners) expect(spinner.getAttribute("data-active")).toBe("false")
+    await show("processing", "transcribing")
+    for (const spinner of spinners) {
+      expect(spinner.isConnected).toBe(true)
+      expect(spinner.getAttribute("data-active")).toBe("true")
+    }
+    await show("idle", "idle")
+    await show("idle", "loading")
+    expect(mic.querySelector(".saving-spinner")).toBeNull()
+    expect(mic.querySelector<SVGElement>("circle")?.style.animation).toContain("micFill")
+    await act(() => Bun.sleep(580 + SPINNER_EXIT_MS + 80))
+    expect(host.querySelector(".saving-spinner")).toBeNull()
+  } finally {
+    await act(() => { root.render(null); useStore.setState(previous) })
+  }
+})
 
 test("thought tags keep the popover open for trigger and panel presses when DOM containment fails", async () => {
   await act(() => root.render(<ThoughtTags tags={["Work"]} />))
@@ -68,6 +221,26 @@ test("thought tags keep the popover open for trigger and panel presses when DOM 
 
 const canvas = { id: 1, name: "Sample", sort_order: 0, is_favourite: false, created_at: "" }
 const tile = { id: 1, canvas_id: 1, title: "Sample", x: 0, y: 0, width: 200, height: 120, importance: 0, visible: true, created_at: "" }
+
+test("switching mobile tiles doesn't carry a pending spinner to an unrelated header", async () => {
+  reduceMotion = false
+  const { syncEntityStatuses } = useStore.getState()
+  const key = "tile:first"
+  const show = (id: number, client_id: string) => act(() => root.render(
+    <MobileFocusedTile tile={{ ...tile, id, client_id }} thoughts={[]} onFocusTarget={() => {}} />,
+  ))
+  try {
+    useStore.setState({ syncEntityStatuses: new Map([[key, {
+      key, entityType: "tile", clientId: "first", state: "pending", opId: null, action: null, error: null, updatedAt: 1,
+    }]]) })
+    await show(1, "first")
+    expect(host.querySelector(".saving-spinner")).not.toBeNull()
+    await show(2, "second")
+    expect(host.querySelector(".saving-spinner")).toBeNull()
+  } finally {
+    await act(() => { root.render(null); useStore.setState({ syncEntityStatuses }) })
+  }
+})
 
 test("the portaled delete dialog closes only on a backdrop press", async () => {
   const close = mock(() => {})

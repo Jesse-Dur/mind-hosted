@@ -5,7 +5,7 @@ import { serverClientId } from "../sync/ids"
 import { syncEntityKey } from "../sync/status"
 import { SYNC_STATE_LABEL, syncIndicatorKind, syncStateColor } from "../sync/statusPresentation"
 import type { SyncActivityRecord, SyncActivityState, SyncEntityStatus, SyncEntityType, SyncVisualState } from "../sync/types"
-import { SavingSpinner, SAVING_SPINNER_FADE_MS } from "./SavingSpinner"
+import { SavingSpinner } from "./SavingSpinner"
 import { DEFAULT_CANVAS_FONT_SIZE, getThoughtSyncMetrics } from "../utils/canvasFontSize"
 
 type EntityIdentity = {
@@ -97,10 +97,11 @@ function actionButtonStyle(kind: "primary" | "neutral" | "danger"): React.CSSPro
   }
 }
 
-function SyncStateVisual({ state, spinnerSize = 12 }: { state: SyncVisualState; spinnerSize?: number }) {
+function SyncStateVisual({ state, spinnerSize = 12, onVisibilityChange }: { state: SyncVisualState; spinnerSize?: number; onVisibilityChange?: (visible: boolean) => void }) {
   const kind = syncIndicatorKind(state)
-  if (kind === "spinner") return <SavingSpinner size={spinnerSize} />
-  if (kind === "synced_fade") return <SavingSpinner fading size={spinnerSize} />
+  if (kind === "spinner" || kind === "synced_exit") {
+    return <SavingSpinner active={kind === "spinner"} size={spinnerSize} exitOnMount onVisibilityChange={onVisibilityChange} />
+  }
   if (kind === "error") {
     return <><style>{`@keyframes syncAttentionIn { from { opacity: 0; transform: scale(.68) } to { opacity: 1; transform: scale(1) } }`}</style><span aria-hidden style={{ width: 14, height: 14, flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", borderRadius: "50%", border: "1px solid #e8bcbc", background: "#fff8f8", color: syncStateColor("error"), fontSize: 10, lineHeight: 1, fontWeight: 750, boxSizing: "border-box", animation: "syncAttentionIn 180ms cubic-bezier(.2,.8,.2,1)" }}>!</span></>
   }
@@ -130,27 +131,25 @@ export function SyncStatusDot({ entities, appearance = "indicator", fallbackStat
   }, [activity, entityStatuses])
   const status = statuses[0]
   const visibleState = activity?.state ?? status?.state ?? fallbackState
-  const fadeKey = visibleState === "synced" ? `${status?.key ?? activity?.opId ?? "fallback"}:${status?.updatedAt ?? activity?.updatedAt ?? 0}` : null
-  const [finishedFade, setFinishedFade] = useState<string | null>(null)
-  useEffect(() => {
-    setFinishedFade(null)
-    if (appearance !== "indicator" || fadeKey === null) return
-    // The acknowledgement remains in the status store for History. Its visual
-    // slot should disappear when the spinner's own 750ms fade has finished.
-    const delay = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : SAVING_SPINNER_FADE_MS
-    const timer = window.setTimeout(() => setFinishedFade(fadeKey), delay)
-    return () => window.clearTimeout(timer)
-  }, [appearance, fadeKey])
-  const visible = Boolean(visibleState) && !(appearance === "indicator" && fadeKey !== null && finishedFade === fadeKey)
+  const acknowledgementKey = visibleState === "synced" ? `${status?.key ?? activity?.opId ?? "fallback"}:${status?.updatedAt ?? activity?.updatedAt ?? 0}` : null
+  // An acknowledgement can arrive before we render pending, or the status can
+  // clear directly. Keep the slot only until the spinner finishes in either case.
+  const [showSpinner, setShowSpinner] = useState(false)
+  useLayoutEffect(() => {
+    if (appearance !== "indicator") setShowSpinner(false)
+    else if (visibleState) setShowSpinner(visibleState === "pending" || visibleState === "synced")
+  }, [appearance, visibleState, acknowledgementKey])
+  const visible = appearance === "text" ? Boolean(visibleState)
+    : showSpinner || Boolean(visibleState && visibleState !== "synced")
   useLayoutEffect(() => { onVisibilityChange?.(visible) }, [visible, onVisibilityChange])
   const interactive = Boolean(status?.opId && (status.state === "error" || status.state === "local_only"))
   useEffect(() => {
     if (open && !interactive) setOpen(false)
   }, [interactive, open])
-  if (!visible || !visibleState) return null
-  const label = SYNC_STATE_LABEL[visibleState]
+  if (!visible) return null
+  const label = visibleState ? SYNC_STATE_LABEL[visibleState] : undefined
 
-  const trigger = appearance === "text"
+  const trigger = appearance === "text" && visibleState
     ? interactive
       ? (
         <button
@@ -165,11 +164,14 @@ export function SyncStatusDot({ entities, appearance = "indicator", fallbackStat
       <button
         type="button"
         aria-label={label}
+        disabled={!visibleState}
+        aria-hidden={!visibleState}
         title={label}
         onClick={(event) => { event.stopPropagation(); if (interactive) setOpen(true) }}
         style={{ width: controlSize, height: controlSize, flexShrink: 0, display: "inline-flex", alignItems: "center", justifyContent: "center", border: "none", padding: 0, background: "transparent", borderRadius: 99, cursor: interactive ? "pointer" : "default" }}
       >
-        <SyncStateVisual state={visibleState as SyncVisualState} spinnerSize={spinnerSize} />
+        <SyncStateVisual state={visibleState === "discarded" ? "local_only" : visibleState ?? "synced"}
+          spinnerSize={spinnerSize} onVisibilityChange={setShowSpinner} />
       </button>
     )
 
