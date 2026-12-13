@@ -8,11 +8,11 @@ export const SYNC_STATE_LABEL: Record<SyncActivityState, string> = {
   discarded: "Discarded",
 }
 
-export type SyncIndicatorKind = "spinner" | "synced_fade" | "error" | "local_only"
+export type SyncIndicatorKind = "spinner" | "synced_exit" | "error" | "local_only"
 
 export function syncIndicatorKind(state: SyncVisualState): SyncIndicatorKind {
   if (state === "pending") return "spinner"
-  if (state === "synced") return "synced_fade"
+  if (state === "synced") return "synced_exit"
   if (state === "error") return "error"
   return "local_only"
 }

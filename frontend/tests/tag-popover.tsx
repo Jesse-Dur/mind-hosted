@@ -6,7 +6,7 @@ import { Thought } from "../src/components/Thought"
 import { TileHeader } from "../src/components/TileHeader"
 import { MobileFocusedTile } from "../src/layout/mobile/MobileFocusedTile"
 import { runThoughtSyncChecks, runThoughtTagFocusChecks } from "./thought-sync"
-import { SpinnerMotionFixture, runSpinnerMotionChecks } from "./spinner-motion"
+import { SpinnerMotionFixture, type runSpinnerMotionChecks } from "./spinner-motion"
 import { syncEntityKey } from "../src/sync/status"
 import type { SyncVisualState } from "../src/sync/types"
 import { useStore } from "../src/store"
@@ -38,7 +38,6 @@ function Row({ side, initial = names }: { side: string; initial?: string[] }) {
 }
 
 window.__tagRemovals = []
-window.runSpinnerMotionChecks = runSpinnerMotionChecks
 function MenuFixture() {
   const [tags, setTags] = useState(names.slice(0, 2))
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
@@ -133,7 +132,7 @@ declare global {
     runTagPopoverChecks: typeof runTagPopoverChecks
     runThoughtSyncChecks: () => ReturnType<typeof runThoughtSyncChecks>
     runThoughtTagFocusChecks: typeof runThoughtTagFocusChecks
-    runSpinnerMotionChecks: typeof runSpinnerMotionChecks
+    runSpinnerMotionChecks: () => ReturnType<typeof runSpinnerMotionChecks>
     armTagPopoverHoverClose: typeof armTagPopoverHoverClose
     tagPopoverHoverCloseResult: { test: string; passed: boolean }[] | null
   }

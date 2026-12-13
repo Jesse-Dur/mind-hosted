@@ -1,0 +1,6 @@
+.saving-spinner {
+  display: block;
+  flex-shrink: 0;
+}
+
+.history-loader:not(:empty) { padding: 12px 0; }
