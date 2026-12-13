@@ -10,11 +10,13 @@ interface Props {
 }
 
 const SIZE = 28
-const RADIUS = 13
+const RING_WIDTH = 2
+const RADIUS = (SIZE - RING_WIDTH) / 2
 const CIRCUMFERENCE = 2 * Math.PI * RADIUS
 
 export function MicButton({ micState, onMicClick }: Props) {
   const online = useOnline()
+  const transcribing = micState === "transcribing"
   const isActive = micState !== "idle"
   const offlineBlocked = !online && micState !== "recording"
   const micColor = !online ? "#c8c8c8" : micState === "loading" ? "#1a1a1a" : "#bbb"
@@ -48,14 +50,17 @@ export function MicButton({ micState, onMicClick }: Props) {
           onMouseEnter={(e) => { if (micState === "idle") e.currentTarget.style.background = "#f0f0f0" }}
           onMouseLeave={(e) => { if (micState === "idle") e.currentTarget.style.background = "transparent" }}
         >
-          {micState === "transcribing"
-            ? <SavingSpinner />
-            : micState === "recording"
+          {(transcribing || micState === "idle") && (
+            <span style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
+              <SavingSpinner active={transcribing} size={SIZE} outerRingWidth={RING_WIDTH} />
+            </span>
+          )}
+          {micState === "recording"
             ? <svg width="10" height="10" viewBox="0 0 10 10"><rect width="10" height="10" rx="2" fill="#fff"/></svg>
             : <svg width={SIZE} height={SIZE} viewBox={`0 0 ${SIZE} ${SIZE}`} fill="none" style={{ display: "block", flexShrink: 0 }}>
                 {micState === "loading" && <circle
                   cx={SIZE / 2} cy={SIZE / 2} r={RADIUS}
-                  stroke="#555" strokeWidth="2"
+                  stroke="#555" strokeWidth={RING_WIDTH}
                   strokeDasharray={CIRCUMFERENCE}
                   strokeLinecap="round"
                   transform={`rotate(-90 ${SIZE / 2} ${SIZE / 2})`}

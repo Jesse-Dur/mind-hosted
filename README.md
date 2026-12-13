@@ -73,8 +73,8 @@ The sync engine prioritises the active canvas:
 - Local creates, edits, moves, resizes, reorders, and deletes are written to the outbox and flushed later if the connection drops.
 - IndexedDB is partitioned by Clerk user. Existing unpartitioned data is claimed once by the signed-in account, and signed-out account caches cannot be opened by another account. Account switches pause sync before changing authentication and resume after the matching local database is ready.
 - Workspace startup failures retry automatically with increasing delays capped at 15 seconds. The loading screen stays visible; if the first retry also fails, it shows “Loading failed, automatically retrying” beneath the icon.
-- Entity spinners show queued local saves and fade after acknowledgement. Their grey ring stays stationary while the dark arc rotates around its centre. Tile and thought spinners scale with the canvas text size on desktop and mobile. Soft red attention markers flag failures, while an outlined orange dot identifies intentionally device-only changes. The durable status history and resolution actions are available in History.
-- History starts loading its next pages when about 25 displayed events remain below the viewport, with a spinner at the bottom while more events are loading on desktop and mobile.
+- Entity spinners show queued local saves. As the grey ring closes, its tip darkens. The dark arc grows forwards while its tail keeps moving clockwise. After acknowledgement the arc shrinks to the top and the ring unwinds clockwise. Tile and thought spinners scale with the canvas text size on desktop and mobile. Soft red attention markers flag failures, while an outlined orange dot identifies intentionally device-only changes. The durable status history and resolution actions are available in History.
+- History starts loading its next pages when about 25 displayed events remain below the viewport, with a spinner at the bottom on desktop and mobile. History, AI processing, transcription and saves share the same spinner and 750 ms exit. During transcription the ring spins around the visible microphone. The initial microphone access request keeps its separate, one-time fill. New work restores a partially unwound ring. Reduced motion shows a static indicator and removes it immediately on completion.
 - Temporary failures to obtain an authentication token pause uploads without blocking later attempts. Reconnecting rechecks authentication, so queued changes can resume without a manual retry.
 - Pending uploads, including temporary network failures, appear as “Syncing” without error text. Reconnecting bypasses their retry delay; rejected and intentionally device-only changes still require their existing resolution actions.
 - Desktop and mobile publish a sync cycle's accepted changes together. Existing tiles move and resize to their final geometry over 250 ms; content changes, additions, and deletions appear immediately without purple flashes. Reduced-motion preferences disable the geometry animation.
@@ -134,11 +134,27 @@ The hosted Kody app must have access to the repository. `kodus-config.yml` enabl
 
 Manual merges into `main` use the deployment workflow. Dependency-policy merges explicitly dispatch that same workflow because merges made with `GITHUB_TOKEN` do not trigger push workflows. Dispatch retries up to three times; if none is confirmed, the workflow fails and attempts to assign the merged PR and post deployment recovery instructions. Deployments run one at a time and check out the workflow's exact commit; an outdated run cannot overwrite a newer deployed commit.
 
-On the VPS, `.github/scripts/deploy-runtime.mjs` installs locked runtime releases under `~/.local/share/mind-runtime/releases`. It bootstraps the exact proposed Bun version through npm so an older installed Bun does not need to parse a newer lockfile format. It verifies both installed versions and installs the locked backend dependencies before switching the runtime. The deployment account needs Node, npm, an existing `pm2-opc` startup service, and passwordless sudo for its systemd override and restart. The saved PM2 process list must contain only `mind-backend`, using `~/.bun/bin/bun`, as in the existing VPS setup.
+---
 
-The deployer saves the process list, atomically switches the Bun executable, and installs a systemd override that uses the managed PM2 on reboot. After restarting the process manager, it checks that the unauthenticated local sync endpoint returns its expected 401. If activation or health checks fail, it restores the previous runtime and service override and restarts the prior manager; the workflow reports failure even when recovery succeeds. This recovery does not revert application source or backend dependencies. The current and previous runtime releases are retained; older releases are removed after a successful deployment. The original global PM2 is retained as a bootstrap tool, while the service uses the repository-managed installation.
+## Production VPS
 
-OS packages and Node are maintained through the VPS package manager. TLS renewal uses Certbot independently of dependency updates.
+### Deployment
+
+The Oracle Linux 9 VPS `mind-backend` uses `PRODUCTION_ISOLATED_DEPLOYMENT=true`. GitHub Actions connects as `mind-deploy` using the `VPS_HOST`, `VPS_ISOLATED_SSH_KEY`, and `VPS_SSH_HOST_FINGERPRINT` secrets. The deployment key blocks forwarding and interactive terminal access. The account can publish releases and its only sudo permission is to restart `mind-backend.service`. The `opc` account is reserved for administration. The old CI key has been removed from `opc`, and `pm2-opc.service` is disabled. [Deployment workflow](.github/workflows/deploy-backend.yml) · [Sudo policy](.github/deploy/mind-deploy.sudoers)
+
+The root-owned `mind-backend.service` starts at boot and runs PM2 and Bun as `mind-app`, a service account with no interactive login or sudo. The service reads `/etc/mind/backend.env`, which is owned by `root:mind-app` with mode `0640`. Bun listens on `127.0.0.1:3000`. Nginx terminates HTTPS for `api.mind.durik.com.au` and proxies requests to that loopback address. [Systemd unit](.github/deploy/mind-backend.service)
+
+The deployer stages the exact commit with its locked application and runtime dependencies under `/srv/mind/releases`. It checks that the commit still matches `main` and switches `/srv/mind/current` before restarting the service. The unauthenticated local `GET /api/sync/pull` must return `401`. If the release fails to start or pass that check, the deployer restores the previously active application and runtime together and reports the failure to GitHub. After a successful switch to a different release, `/srv/mind/previous` points to the prior release. Database schema changes are outside this rollback. [Deployment script](.github/scripts/deploy-isolated-runtime.mjs)
+
+### Host security and recovery
+
+- The private Ansible inventory lists this instance as `mind_backend`. Run `ansible-playbook -i inventory.yml security.yml --limit mind_backend` from that repository to apply its SSH, Fail2ban, and update settings to this host alone. SSH uses public-key authentication, with direct root login, password and keyboard-interactive authentication, GSSAPI, and X11 forwarding disabled. The Fail2ban SSH jail uses the systemd journal and firewalld. It bans an address for one hour after five failures in ten minutes. [Ansible baseline](https://github.com/Jesse-Dur/ansible-playbooks/blob/main/security.yml)
+- The host firewall allows inbound SSH and HTTPS. The `rpcbind` service and socket are disabled. `dnf-automatic.timer` installs OS security updates and reboots when needed. The OS package manager also maintains Node.
+- SELinux runs in enforcing mode at boot, and `auditd` starts at boot with rotating local logs under `/var/log/audit`. The production deployment and Certbot renewal dry run have both passed under enforcement. [Deployment verification](https://github.com/Jesse-Dur/mind-hosted/actions/runs/48911261039)
+
+For boot recovery, open **Compute → Instances → mind-backend → OS Management → Console connection** in Oracle Cloud. A serial connection gets you to the OS login prompt. Privileged recovery requires an OS account with a password and sudo. The temporary account used during SELinux maintenance was removed. The VPS retains the SELinux configuration and boot-entry backups under `/root/mind-selinux-rollout.*` and `/root/mind-selinux-enforcing.*`.
+
+For a quick check, run `getenforce` and `systemctl --failed` on the VPS, then request `https://api.mind.durik.com.au/api/sync/pull` without credentials. Expect `Enforcing`, no failed units, and HTTP `401`.
 
 ---
 
@@ -151,6 +167,8 @@ The VPS uses Certbot's Route 53 DNS challenge to renew `api.mind.durik.com.au`; 
 ## Self-hosting
 
 ### Prerequisites
+
+The backend listens on `127.0.0.1:3000` by default. Set `MIND_BACKEND_HOST` or `MIND_BACKEND_PORT` to use a different bind address or port.
 
 - **[Bun](https://bun.sh)** — use the version pinned in `runtime/package.json`
 - Node 22.12+ and npm for local development, PM2, and runtime tests

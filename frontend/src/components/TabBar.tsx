@@ -82,6 +82,7 @@ export function TabBar({ slidingOut, onOpenMenu, leftAccessory, topOffset = 0 }:
   const containerRef = useRef<HTMLDivElement>(null)
   const contextMenuRef = useRef<HTMLDivElement>(null)
   const renameRef = useRef<HTMLInputElement>(null)
+  const originalCanvasName = useRef("")
   const dragRef = useRef<DragState | null>(null)
   const dragCleanupRef = useRef<(() => void) | null>(null)
   const lastTabTapRef = useRef<TargetTap | null>(null)
@@ -238,9 +239,7 @@ export function TabBar({ slidingOut, onOpenMenu, leftAccessory, topOffset = 0 }:
     setNewTabKey(canvasKey)
     setTimeout(() => setNewTabKey((current) => current === canvasKey ? null : current), 350)
     setActiveCanvas(canvas.id)
-    setRenamingKey(canvasKey)
-    setSelectRenameText(true)
-    setRenameValue(canvas.name)
+    startRename(canvas, true)
     setTimeout(() => scrollRef.current?.scrollTo({ left: 0, behavior: "smooth" }), 50)
     persisted.catch((error) => {
       console.error(error)
@@ -249,9 +248,10 @@ export function TabBar({ slidingOut, onOpenMenu, leftAccessory, topOffset = 0 }:
     })
   }
 
-  function startRename(canvas: Canvas) {
+  function startRename(canvas: Canvas, selectText = false) {
+    originalCanvasName.current = canvas.name
     setRenamingKey(canvasIdentityKey(canvas))
-    setSelectRenameText(false)
+    setSelectRenameText(selectText)
     setRenameValue(canvas.name)
     setContextMenu(null)
   }
@@ -260,7 +260,10 @@ export function TabBar({ slidingOut, onOpenMenu, leftAccessory, topOffset = 0 }:
     const canvas = renamingKey === null
       ? null
       : useStore.getState().canvases.find((item) => canvasIdentityKey(item) === renamingKey) ?? null
-    if (canvas !== null && renameValue.trim()) updateCanvas(canvas.id, { name: renameValue.trim() })
+    const name = renameValue.trim()
+    if (canvas !== null && name && name !== originalCanvasName.current.trim() && name !== canvas.name) {
+      void updateCanvas(canvas.id, { name })
+    }
     setRenamingKey(null)
     setSelectRenameText(false)
   }

@@ -1,41 +1,35 @@
-import { useState, useEffect, useRef } from "react"
+import { useState, useRef } from "react"
 import { useStore } from "../store"
+import { findInWorkspace } from "../store/cacheHelpers"
 import type { Thought } from "../types"
+import { optimisticIdentityKey } from "../utils/optimisticIdentity"
 
 export function useThoughtEdit(thought: Thought) {
-  const { updateThoughtContent } = useStore()
-  const [editing, setEditing] = useState(false)
-  const [content, setContent] = useState(thought.content)
-  const intentToEdit = useRef(false)
-
-  useEffect(() => {
-    if (!editing) setContent(thought.content)
-  }, [thought.content, editing])
+  const [contentAtStart, setContentAtStart] = useState<string | null>(null)
+  const originalContent = useRef<string | null>(null)
 
   function startEditing() {
-    if (!intentToEdit.current) return
-    setEditing(true)
+    if (originalContent.current !== null) return
+    originalContent.current = thought.content
+    setContentAtStart(thought.content)
   }
 
-  function setIntent() {
-    intentToEdit.current = true
-  }
+  function finishEditing(text?: string) {
+    const original = originalContent.current
+    if (original === null) return
+    originalContent.current = null
+    setContentAtStart(null)
 
-  function cancelEditing() {
-    intentToEdit.current = false
-    setEditing(false)
-    setContent(thought.content)
-  }
-
-  function saveEditing(text: string) {
-    intentToEdit.current = false
-    const trimmed = text.trim()
-    setContent(trimmed || thought.content)
-    setEditing(false)
-    if (trimmed && trimmed !== thought.content) {
-      void updateThoughtContent(thought.id, trimmed)
+    const key = optimisticIdentityKey(thought, "thought")
+    const { thoughts, thoughtCache, updateThoughtContent } = useStore.getState()
+    const current = findInWorkspace(thoughts, thoughtCache, (item) => optimisticIdentityKey(item, "thought") === key)
+    const next = text?.trim()
+    if (current && next && next !== original.trim() && next !== current.content) {
+      void updateThoughtContent(current.id, next)
+      return next
     }
+    return current?.content ?? thought.content
   }
 
-  return { editing, content, saveEditing, startEditing, setIntent, cancelEditing }
+  return { editing: contentAtStart !== null, content: contentAtStart ?? thought.content, startEditing, finishEditing }
 }

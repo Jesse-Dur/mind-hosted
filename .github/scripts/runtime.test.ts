@@ -3,6 +3,7 @@ import * as fs from "node:fs"
 import { tmpdir } from "node:os"
 import path from "node:path"
 import { deployRuntime, runtimeVersions } from "./deploy-runtime.mjs"
+import { deployIsolatedRuntime } from "./deploy-isolated-runtime.mjs"
 
 const repo = path.resolve(import.meta.dir, "../..")
 const manifest = JSON.parse(fs.readFileSync(path.join(repo, "runtime/package.json"), "utf8"))
@@ -162,6 +163,63 @@ describe("managed runtime deployment", () => {
       expect(f.calls.filter((c) => c.command === "npm")).toHaveLength(initialInstalls)
     } finally { fs.rmSync(f.root, { recursive: true, force: true }) }
   })
+})
+
+describe("isolated backend deployment", () => {
+  for (const failHealth of [false, true]) {
+    test(`selects a complete release and restores its predecessor on failure (${failHealth})`, async () => {
+      const base = fs.mkdtempSync(path.join(tmpdir(), "mind-isolated-deployment-"))
+      const oldCommit = "a".repeat(40)
+      const commit = "b".repeat(40)
+      const old = path.join(base, "releases", oldCommit)
+      const release = path.join(base, "releases", commit)
+      const current = path.join(base, "current")
+      const previous = path.join(base, "previous")
+      const stage = path.join(base, "stage")
+      const runtime = path.join(stage, "runtime")
+      const restarts: string[] = []
+      let healthChecks = 0
+      try {
+        fs.mkdirSync(old, { recursive: true })
+        fs.symlinkSync(old, current)
+        fs.mkdirSync(runtime, { recursive: true })
+        fs.writeFileSync(path.join(runtime, "package.json"), JSON.stringify(manifest))
+        const result = deployIsolatedRuntime({
+          source: stage, commit, base,
+          run(command: string, args: string[]) {
+            if (command === "npm") {
+              const pm2 = path.join(runtime, "node_modules/pm2")
+              fs.mkdirSync(pm2, { recursive: true })
+              fs.writeFileSync(path.join(pm2, "package.json"), JSON.stringify({ version: versions.pm2 }))
+            }
+            if (args[0] === "--version") return `${versions.bun}\n`
+            if (command === "sudo") {
+              expect(args).toEqual(["-n", "/usr/bin/systemctl", "restart", "mind-backend.service"])
+              const selected = fs.readlinkSync(current)
+              if (selected === release) expect(fs.readFileSync(path.join(selected, ".mind-release"), "utf8")).toBe(commit)
+              restarts.push(selected)
+            }
+            return ""
+          },
+          async healthy() {
+            if (++healthChecks === 1 && failHealth) throw new Error("new release did not become healthy")
+          },
+        })
+        if (failHealth) {
+          await expect(result).rejects.toThrow("previous application and runtime restored")
+          expect(restarts).toEqual([release, old])
+          expect(fs.readlinkSync(current)).toBe(old)
+        } else {
+          await expect(result).resolves.toBe(release)
+          expect(restarts).toEqual([release])
+          expect(fs.readlinkSync(current)).toBe(release)
+          expect(fs.readlinkSync(previous)).toBe(old)
+        }
+      } finally {
+        fs.rmSync(base, { recursive: true, force: true })
+      }
+    })
+  }
 })
 
 test("the locked PM2 starts and resurrects a process using the locked Bun binary", async () => {

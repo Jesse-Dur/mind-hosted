@@ -24,8 +24,8 @@ function mergeThoughts(primary: Thought[], fallback: Thought[]) {
 }
 
 function getActiveCanvasKey(canvases: CanvasType[], activeCanvasId: number | null) {
-  const canvas = activeCanvasId === null ? undefined : canvases.find((item) => item.id === activeCanvasId)
-  return canvas ? canvasIdentityKey(canvas) : activeCanvasId === null ? null : `canvas-${activeCanvasId}`
+  if (activeCanvasId === null) return null
+  return canvasIdentityKey(canvases.find((item) => item.id === activeCanvasId) ?? { id: activeCanvasId })
 }
 
 export function Canvas({ tabBarVisible }: { tabBarVisible: boolean }) {

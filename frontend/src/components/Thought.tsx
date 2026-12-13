@@ -4,6 +4,7 @@ import { useStore } from "../store"
 import { TagMenu } from "./TagMenu"
 import { CloseButton } from "./CloseButton"
 import { ThoughtTags } from "./ThoughtTags"
+import { ThoughtText } from "./ThoughtText"
 import { useThoughtEdit } from "../hooks/useThoughtEdit"
 import { SyncStatusDot } from "./SyncStatusDot"
 import { getThoughtControlMetrics, getThoughtSyncMetrics } from "../utils/canvasFontSize"
@@ -43,7 +44,8 @@ export function Thought({ thought, fontSize, onDragStart, onDragMove, onDragOver
   }, [syncVisible, tagPopoverOpen])
 
   useEffect(() => { setLocalTags(thought.tags) }, [thought.tags])
-  const { editing, content, saveEditing, startEditing, setIntent, cancelEditing } = useThoughtEdit(thought)
+  const editor = useThoughtEdit(thought)
+  const { editing, startEditing } = editor
   const spanRef = useRef<HTMLSpanElement>(null)
   const deleteButtonRef = useRef<HTMLButtonElement>(null)
   const { controlSize, handleSize, closeIconSize } = getThoughtControlMetrics(fontSize)
@@ -111,22 +113,12 @@ export function Thought({ thought, fontSize, onDragStart, onDragMove, onDragOver
       >
         <span style={{ color: "#ccc", flexShrink: 0, width: controlSize, height: controlSize, fontSize: handleSize, lineHeight: 1, display: "flex", alignItems: "center", justifyContent: "center" }}>⠿</span>
         <div style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere", wordBreak: "break-word" }}>
-          <span
+          <ThoughtText
+            editor={editor}
             ref={spanRef}
-            contentEditable={editing || undefined}
-            suppressContentEditableWarning
-            onBlur={(e) => saveEditing(e.currentTarget.textContent ?? "")}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") { e.preventDefault(); e.currentTarget.blur() }
-              if (e.key === "Escape") {
-                e.currentTarget.textContent = thought.content
-                cancelEditing()
-                e.currentTarget.blur()
-              }
-            }}
-            onMouseDown={(e) => { e.stopPropagation(); setIntent(); startEditing(); requestAnimationFrame(() => spanRef.current?.focus()) }}
+            onMouseDown={(e) => { e.stopPropagation(); startEditing(); requestAnimationFrame(() => spanRef.current?.focus()) }}
             style={{ color: "#1a1a1a", outline: "none", cursor: "text", userSelect: "text", fontSize: "inherit", lineHeight: "inherit" }}
-          >{content}</span>
+          />
         </div>
         <div data-thought-controls style={{ position: "relative", display: "flex", alignItems: "center", gap: localTags.length ? 6 : 0, flexShrink: 0, height: controlSize, paddingLeft: syncMetrics.reserve }}>
           <style>{`@media (prefers-reduced-motion: reduce) { [data-thought-tag-slot] { transition: none !important; } }`}</style>

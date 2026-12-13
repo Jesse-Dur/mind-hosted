@@ -1,0 +1,26 @@
+[Unit]
+Description=Mind backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=mind-app
+Group=mind-app
+WorkingDirectory=/srv/mind/current
+StateDirectory=mind-app
+StateDirectoryMode=0700
+Environment=PM2_HOME=/var/lib/mind-app
+Environment=MIND_BACKEND_HOST=127.0.0.1
+Environment=MIND_BACKEND_PORT=3000
+ExecStart=/usr/bin/node /srv/mind/current/runtime/node_modules/pm2/bin/pm2-runtime start /srv/mind/current/runtime/node_modules/.bin/bun --name mind-backend --interpreter none -- run --env-file=/etc/mind/backend.env backend/index.ts
+Restart=on-failure
+RestartSec=2s
+TimeoutStopSec=15s
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
