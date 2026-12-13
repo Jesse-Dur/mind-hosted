@@ -132,8 +132,8 @@ export default function MobileWorkspace() {
         <div ref={previewPaneRef} style={{ flex: `0 0 ${previewBasis}`, minHeight: 0, minWidth: 0, overflow: "hidden", transition: PREVIEW_RESIZE_TRANSITION }}>
           <MobileOverview focusedTileId={focusedTile?.id ?? null} onFocusTile={focusTile} />
         </div>
-        <div onPointerDown={beginResize} role="separator" aria-orientation={portrait ? "horizontal" : "vertical"} aria-label="Resize canvas preview" style={{ position: "relative", zIndex: 5, flex: "0 0 18px", background: "#fff", borderTop: portrait ? "1px solid #ddd" : 0, borderBottom: portrait ? "1px solid #ddd" : 0, borderLeft: !portrait ? "1px solid #ddd" : 0, borderRight: !portrait ? "1px solid #ddd" : 0, cursor: portrait ? "ns-resize" : "ew-resize", touchAction: "none", display: "grid", placeItems: "center", userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none" }}>
-          <span style={{ width: portrait ? 38 : 4, height: portrait ? 4 : 38, borderRadius: 99, background: "#d0d0d0" }} />
+        <div onPointerDown={beginResize} role="separator" aria-orientation={portrait ? "horizontal" : "vertical"} aria-label="Resize canvas preview" style={{ position: "relative", zIndex: 5, flex: "0 0 18px", background: "#fff", borderTop: portrait ? "1px solid #ddd" : 0, borderBottom: portrait ? "1px solid #ddd" : 0, borderLeft: !portrait ? "1px solid #ddd" : 0, borderRight: !portrait ? "1px solid #ddd" : 0, cursor: portrait ? "ns-resize" : "ew-resize", touchAction: "none", userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none" }}>
+          <span aria-hidden style={{ position: "absolute", inset: 0, margin: "auto", pointerEvents: "none", width: portrait ? 38 : 4, height: portrait ? 4 : 38, borderRadius: 99, background: "#d0d0d0" }} />
         </div>
         <div style={{ flex: 1, minHeight: 0, minWidth: 0, overflow: "hidden" }}><MobileFocusedTile tile={focusedTile} thoughts={thoughts} onFocusTarget={focusTile} /></div>
       </div>
