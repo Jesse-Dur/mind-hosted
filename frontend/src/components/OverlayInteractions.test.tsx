@@ -22,6 +22,7 @@ const { createRoot } = await import("react-dom/client")
 const { AiStatusPill } = await import("./AiStatusPill")
 const { HistoryPanel } = await import("./HistoryPanel")
 const { MicButton } = await import("./MicButton")
+const { SavingSpinner } = await import("./SavingSpinner")
 const { SPINNER_EXIT_MS, createSpinnerMotion } = await import("./spinnerMotion")
 const { SyncStatusDot } = await import("./SyncStatusDot")
 const { ThoughtTags } = await import("./ThoughtTags")
@@ -56,6 +57,44 @@ async function press(target: Element) {
     await Bun.sleep(10)
   })
 }
+
+test("bulk saves share one frame request until the last spinner leaves", async () => {
+  reduceMotion = false
+  const frames = new Map<number, FrameRequestCallback>()
+  let id = 0
+  const request = (callback: FrameRequestCallback) => {
+    frames.set(++id, callback)
+    return id
+  }
+  const show = (count: number) => act(() => root.render(
+    Array.from({ length: count }, (_, key) => <SavingSpinner key={key} active />),
+  ))
+  Object.defineProperty(globalThis, "requestAnimationFrame", { value: request })
+  Object.defineProperty(globalThis, "cancelAnimationFrame", { value: (key: number) => frames.delete(key) })
+  try {
+    await show(20)
+    expect(frames.size).toBe(1)
+    const [key, paint] = [...frames][0]!
+    frames.delete(key)
+    paint(performance.now() + 700)
+    expect(frames.size).toBe(1)
+    expect(host.querySelectorAll('circle[stroke-opacity="1"]')).toHaveLength(20)
+    await show(1)
+    expect(frames.size).toBe(1)
+    await show(0)
+    expect(frames.size).toBe(0)
+  } finally {
+    await act(() => root.render(null))
+    Object.defineProperty(globalThis, "requestAnimationFrame", { value: browser.requestAnimationFrame })
+    Object.defineProperty(globalThis, "cancelAnimationFrame", { value: browser.cancelAnimationFrame })
+  }
+})
+
+test("reduced motion starts the static arc at noon for standalone and microphone rings", async () => {
+  await act(() => root.render(<><SavingSpinner active /><MicButton micState="transcribing" onMicClick={() => {}} /></>))
+  const arcs = host.querySelectorAll(".saving-spinner circle:last-child")
+  expect([...arcs].map((arc) => arc.getAttribute("transform"))).toEqual(["rotate(-90 6 6)", "rotate(-90 14 14)"])
+})
 
 test("the dark arc grows from the moving grey tip and crosses noon at spin speed", () => {
   for (const speed of [0.25, 1, 2]) {

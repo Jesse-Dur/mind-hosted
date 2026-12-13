@@ -2,6 +2,29 @@ import { useLayoutEffect, useRef, useState } from "react"
 import { createSpinnerMotion } from "./spinnerMotion"
 import "../styles/savingSpinner.css"
 
+// A sync flush can animate many rows and headers at once. Share the browser
+// frame request, but keep each spinner's start time and exit independent.
+const ticks = new Set<FrameRequestCallback>()
+let frame: number | undefined
+
+function paintSpinners(now: number) {
+  frame = requestAnimationFrame(paintSpinners)
+  for (const tick of ticks) tick(now)
+}
+
+function startTicking(tick: FrameRequestCallback) {
+  ticks.add(tick)
+  frame ??= requestAnimationFrame(paintSpinners)
+}
+
+function stopTicking(tick: FrameRequestCallback) {
+  ticks.delete(tick)
+  if (ticks.size === 0 && frame !== undefined) {
+    cancelAnimationFrame(frame)
+    frame = undefined
+  }
+}
+
 interface Props {
   active: boolean
   size?: number
@@ -37,12 +60,12 @@ export function SavingSpinner({ active, size = 12, outerRingWidth, exitOnMount =
     const advance = motion.current ??= createSpinnerMotion(active)
     let last: ReturnType<typeof advance> | undefined
     let previous = performance.now()
-    let frame = 0
     function tick(now: number) {
       const delta = Math.max(0, now - previous)
       previous = now
       const next = advance(delta, active)
       if (!active && next.erased === 1) {
+        stopTicking(tick)
         setPresent(false)
         return
       }
@@ -53,13 +76,13 @@ export function SavingSpinner({ active, size = 12, outerRingWidth, exitOnMount =
       if (next.opacity !== last?.opacity) tip.setAttribute("stroke-opacity", String(next.opacity))
       last = next
       tip.setAttribute("transform", `rotate(${(next.head - next.length) * 360 - 90} ${center} ${center})`)
-      frame = requestAnimationFrame(tick)
     }
     function updateMotion() {
-      cancelAnimationFrame(frame)
+      stopTicking(tick)
       last = undefined
       if (!preference.matches) {
         previous = performance.now()
+        startTicking(tick)
         tick(previous)
       } else if (!active) {
         setPresent(false)
@@ -68,12 +91,13 @@ export function SavingSpinner({ active, size = 12, outerRingWidth, exitOnMount =
         ring.setAttribute("stroke-dashoffset", "0")
         stroke(tip, 0.25)
         tip.setAttribute("stroke-opacity", "1")
+        tip.setAttribute("transform", `rotate(-90 ${center} ${center})`)
       }
     }
     updateMotion()
     preference.addEventListener("change", updateMotion)
     return () => {
-      cancelAnimationFrame(frame)
+      stopTicking(tick)
       preference.removeEventListener("change", updateMotion)
     }
   }, [active, visible, center, radius, outerRingWidth])
