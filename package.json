@@ -26,7 +26,7 @@
   },
   "dependencies": {
     "@clerk/hono": "^0.1.105",
-    "hono": "^4.13.24",
+    "hono": "^5.0.1",
     "postgres": "^4.1.1"
   }
 }
