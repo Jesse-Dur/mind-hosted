@@ -25,7 +25,7 @@
     "happy-dom": "21.0.4"
   },
   "dependencies": {
-    "@clerk/hono": "^0.1.105",
+    "@clerk/hono": "^1.0.4",
     "hono": "^4.13.24",
     "postgres": "^4.1.1"
   }
