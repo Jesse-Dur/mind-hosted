@@ -1,5 +1,6 @@
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
+import { usePresence } from "../hooks/usePresence"
 
 type TooltipPlacement = "top" | "bottom"
 type TooltipAlign = "start" | "center" | "end"
@@ -33,20 +34,14 @@ export function Tooltip({ label, children, placement = "bottom", align = "center
   const triggerRef = useRef<HTMLSpanElement>(null)
   const tooltipRef = useRef<HTMLSpanElement>(null)
   const showTimerRef = useRef<number | null>(null)
-  const hideTimerRef = useRef<number | null>(null)
-  const [visible, setVisible] = useState(false)
+  const [open, setOpen] = useState(false)
+  const { present, exiting, reducedMotion } = usePresence(open && !disabled, FADE_OUT_MS)
   const [position, setPosition] = useState<TooltipPosition | null>(null)
 
   const clearShowTimer = useCallback(() => {
     if (showTimerRef.current === null) return
     window.clearTimeout(showTimerRef.current)
     showTimerRef.current = null
-  }, [])
-
-  const clearHideTimer = useCallback(() => {
-    if (hideTimerRef.current === null) return
-    window.clearTimeout(hideTimerRef.current)
-    hideTimerRef.current = null
   }, [])
 
   const updatePosition = useCallback((ready = true) => {
@@ -79,7 +74,7 @@ export function Tooltip({ label, children, placement = "bottom", align = "center
   }, [updatePosition])
 
   useEffect(() => {
-    if (!visible || disabled) return
+    if (!open || disabled) return
     updatePosition()
     window.addEventListener("resize", updateReadyPosition)
     window.addEventListener("scroll", updateReadyPosition, true)
@@ -87,59 +82,40 @@ export function Tooltip({ label, children, placement = "bottom", align = "center
       window.removeEventListener("resize", updateReadyPosition)
       window.removeEventListener("scroll", updateReadyPosition, true)
     }
-  }, [disabled, updatePosition, updateReadyPosition, visible])
+  }, [disabled, updatePosition, updateReadyPosition, open, label])
 
   useLayoutEffect(() => {
-    if (!visible || disabled) return
+    if (!open || disabled) return
     updatePosition(false)
-  }, [disabled, label, updatePosition, visible])
+  }, [disabled, label, updatePosition, open])
 
-  useEffect(() => {
-    if (!disabled) return
-    clearShowTimer()
-    setPosition((current) => current ? { ...current, ready: false } : current)
-    clearHideTimer()
-    hideTimerRef.current = window.setTimeout(() => {
-      setVisible(false)
-      setPosition(null)
-      hideTimerRef.current = null
-    }, FADE_OUT_MS)
-  }, [clearHideTimer, clearShowTimer, disabled])
-
-  useEffect(() => () => {
-    clearShowTimer()
-    clearHideTimer()
-  }, [clearHideTimer, clearShowTimer])
+  useLayoutEffect(() => {
+    if (disabled) setOpen(false)
+    return clearShowTimer
+  }, [clearShowTimer, disabled])
 
   const showNow = () => {
-    if (disabled) return
+    if (disabled || open) return
     clearShowTimer()
-    clearHideTimer()
     updatePosition(false)
-    setVisible(true)
+    setOpen(true)
   }
 
   const scheduleShow = () => {
-    if (disabled || visible) return
+    if (disabled || open) return
     clearShowTimer()
     showTimerRef.current = window.setTimeout(showNow, SHOW_DELAY_MS)
   }
 
   const hide = () => {
     clearShowTimer()
-    setPosition((current) => current ? { ...current, ready: false } : current)
-    clearHideTimer()
-    hideTimerRef.current = window.setTimeout(() => {
-      setVisible(false)
-      setPosition(null)
-      hideTimerRef.current = null
-    }, FADE_OUT_MS)
+    setOpen(false)
   }
 
   return (
     <span
       ref={triggerRef}
-      aria-describedby={visible ? id : undefined}
+      aria-describedby={present ? id : undefined}
       onFocus={showNow}
       onBlur={hide}
       onPointerEnter={scheduleShow}
@@ -148,7 +124,7 @@ export function Tooltip({ label, children, placement = "bottom", align = "center
       style={{ display: "inline-flex", ...triggerStyle }}
     >
       {children}
-      {visible && position && createPortal(
+      {present && position && createPortal(
         <span
           ref={tooltipRef}
           id={id}
@@ -171,8 +147,8 @@ export function Tooltip({ label, children, placement = "bottom", align = "center
             letterSpacing: 0,
             whiteSpace: "nowrap",
             pointerEvents: "none",
-            opacity: position.ready ? 1 : 0,
-            transition: "opacity 0.16s ease",
+            opacity: !exiting && position.ready ? 1 : 0,
+            transition: reducedMotion ? "none" : `opacity ${FADE_OUT_MS}ms ease`,
           }}
         >
           {label}

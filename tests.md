@@ -86,6 +86,8 @@ Selection-drag regression checks start with a collapsed caret in the active thou
 
 Desktop and mobile editing tests cover tile titles and thought text. Canvas rename tests cover the tab bar shared by both layouts. Open drafts survive creation acknowledgements and client ID assignment for older records. Saving targets the current ID, including when the desktop editor blurs as its canvas fades out. Leaving an untouched editor preserves a remote change. Escape discards tile and thought drafts and displays the latest saved text.
 
+Tab bar tests cover the 500 ms tooltip hover delay, immediate focus, and cancellation when the tab menu opens. They check that reopening interrupts the 160 ms tooltip fade or 180 ms desktop tab bar slide, that unmounting clears the exit timer, and that reduced motion skips both animations.
+
 Desktop drag and resize checks use the real hook with in-memory writes. Rejected drops, cross-canvas no-ops, missing canvas rectangles, and rejected resizes restore transitions. Successful releases flush final geometry before transitions resume. Delayed completions cannot end a newer gesture. Checks also cover remounting, a click after a pending write, and Canvas-style delayed tile props.
 
 Spotlight checks use the real component with an isolated database. Workspace deletion, creation, and moves update search while it stays open; background Past refresh and restoration update Past results.
