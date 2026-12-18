@@ -142,7 +142,8 @@ Preference recovery checks mount the real App in an isolated browser harness wit
 - Cached canvas refreshes publish snapshot removals with their animation revision, and signing out resets it.
 - Remote deletes do not remove locally dirty entities.
 - Remote canvas deletes with `moveContents` move cached child tiles.
-- Optimistic canvas creation updates state and queues sync.
+- Canvas, tile and thought creation return the new item immediately. The persistence promise resolves when the local sync queue accepts the write and rejects if that write fails.
+- Plan limits preserve the thought draft, its tag suggestion and the Spotlight query. The mobile overview focuses the returned tile even if another tile appears at the same time.
 - Optimistic tag rename updates visible thought labels, cached thought labels, and queues sync.
 - Rapid canvas -> tile -> thought creation queues the dependency chain.
 - Rapid tile create -> move coalesces to the final canvas and position.

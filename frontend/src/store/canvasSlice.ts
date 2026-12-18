@@ -4,6 +4,7 @@ import { getStoredActiveCanvasId, readStoredActiveCanvasId, writeStoredActiveCan
 import { isTemporaryCanvasId } from "../utils/canvasIdentity"
 import { cachedCanvases, mayHaveCanvasContents } from "../sync/cache"
 import { enqueueDelete, enqueueUpsert, setSyncActiveCanvas } from "../sync/engine"
+import { creationResult } from "./creationResult"
 import { createClientId, createTemporarySyncId } from "../sync/ids"
 import { advanceLoadGeneration } from "./loadGeneration"
 import { fetchAndCacheSnapshot, isCanvasSnapshotLoading } from "../sync/snapshot"
@@ -152,11 +153,7 @@ export const createCanvasSlice: StoreSlice<CanvasSlice> = (set, get) => ({
       thoughtCache: new Map(s.thoughtCache).set(tempId, []),
     }))
     get().adjustBillingFeatureUsage("canvases", 1)
-
-    const persisted = enqueueUpsert("canvas", tempCanvas).then(() => tempCanvas)
-    void persisted.catch(console.error)
-
-    return { canvas: tempCanvas, persisted }
+    return creationResult(tempCanvas, enqueueUpsert("canvas", tempCanvas))
   },
 
   updateCanvas: async (id, data) => {

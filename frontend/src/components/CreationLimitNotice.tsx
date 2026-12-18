@@ -62,6 +62,7 @@ function CloseIcon() {
 
 export function CreationLimitNotice({ tabsVisible }: { tabsVisible: boolean }) {
   const notice = useStore((state) => state.billingCreationLimitNotice)
+  const spotlightOpen = useStore((state) => state.spotlightOpen)
   const dismissNotice = useStore((state) => state.dismissBillingCreationLimitNotice)
   const [isAutoDismissing, setIsAutoDismissing] = useState(false)
   const resetWindow = formatResetWindow(notice?.resetAt)
@@ -85,6 +86,7 @@ export function CreationLimitNotice({ tabsVisible }: { tabsVisible: boolean }) {
   }, [dismissNotice, notice?.shownAt])
 
   if (!notice) return null
+  const aboveSpotlight = spotlightOpen && notice.feature === "tiles"
 
   return (
     <div
@@ -92,11 +94,10 @@ export function CreationLimitNotice({ tabsVisible }: { tabsVisible: boolean }) {
       aria-live="polite"
       style={{
         position: "fixed",
-        top: tabsVisible ? 72 : 48,
+        ...(aboveSpotlight ? { bottom: 16, zIndex: 101 } : { top: tabsVisible ? 72 : 48, zIndex: 66 }),
         left: "50%",
         transform: isAutoDismissing ? "translateX(-50%) translateY(-4px)" : "translateX(-50%)",
         opacity: isAutoDismissing ? 0 : 1,
-        zIndex: 66,
         width: "min(560px, calc(100vw - 32px))",
         padding: "10px 12px",
         borderRadius: 10,
