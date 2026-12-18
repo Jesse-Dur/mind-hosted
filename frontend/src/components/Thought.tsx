@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useLayoutEffect } from "react"
+import { useState, useRef, useLayoutEffect } from "react"
 import { createPortal } from "react-dom"
 import { useStore } from "../store"
 import { TagMenu } from "./TagMenu"
@@ -6,6 +6,7 @@ import { CloseButton } from "./CloseButton"
 import { ThoughtTags } from "./ThoughtTags"
 import { ThoughtText } from "./ThoughtText"
 import { useThoughtEdit } from "../hooks/useThoughtEdit"
+import { useThoughtTags } from "../hooks/useThoughtTags"
 import { SyncStatusDot } from "./SyncStatusDot"
 import { getThoughtControlMetrics, getThoughtSyncMetrics } from "../utils/canvasFontSize"
 import type { Thought as ThoughtType } from "../types"
@@ -31,10 +32,9 @@ const thoughtAnimationStyles = `
 `
 
 export function Thought({ thought, fontSize, onDragStart, onDragMove, onDragOver, onDrop, dragging }: Props) {
-  const { highlightedId, removeThought, updateThoughtTags } = useStore()
+  const { highlightedId, removeThought } = useStore()
   const isHighlighted = highlightedId?.type === "thought" && Number(highlightedId.id) === Number(thought.id)
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
-  const [localTags, setLocalTags] = useState(thought.tags)
   const [syncVisible, setSyncVisible] = useState(false)
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false)
   const [tagsShifted, setTagsShifted] = useState(false)
@@ -43,7 +43,7 @@ export function Thought({ thought, fontSize, onDragStart, onDragMove, onDragOver
     if (!tagPopoverOpen) setTagsShifted(syncVisible)
   }, [syncVisible, tagPopoverOpen])
 
-  useEffect(() => { setLocalTags(thought.tags) }, [thought.tags])
+  const { tags, updateTags, removeTag } = useThoughtTags(thought)
   const editor = useThoughtEdit(thought)
   const { editing, startEditing } = editor
   const spanRef = useRef<HTMLSpanElement>(null)
@@ -54,15 +54,6 @@ export function Thought({ thought, fontSize, onDragStart, onDragMove, onDragOver
   function remove(e: React.MouseEvent) {
     e.stopPropagation()
     removeThought(thought.id)
-  }
-
-  async function onTagUpdate(tags: string[]) {
-    setLocalTags(tags)
-    await updateThoughtTags(thought.id, tags)
-  }
-
-  function removeTag(tag: string) {
-    void onTagUpdate(localTags.filter((item) => item !== tag)).catch(console.error)
   }
 
   return (
@@ -120,10 +111,10 @@ export function Thought({ thought, fontSize, onDragStart, onDragMove, onDragOver
             style={{ color: "#1a1a1a", outline: "none", cursor: "text", userSelect: "text", fontSize: "inherit", lineHeight: "inherit" }}
           />
         </div>
-        <div data-thought-controls style={{ position: "relative", display: "flex", alignItems: "center", gap: localTags.length ? 6 : 0, flexShrink: 0, height: controlSize, paddingLeft: syncMetrics.reserve }}>
+        <div data-thought-controls style={{ position: "relative", display: "flex", alignItems: "center", gap: tags.length ? 6 : 0, flexShrink: 0, height: controlSize, paddingLeft: syncMetrics.reserve }}>
           <style>{`@media (prefers-reduced-motion: reduce) { [data-thought-tag-slot] { transition: none !important; } }`}</style>
           <div data-thought-tag-slot style={{ display: "flex", alignItems: "center", transform: tagsShifted ? `translateX(-${syncMetrics.reserve}px)` : "translateX(0)", transition: "transform 220ms cubic-bezier(.2,.8,.2,1)" }}>
-            <ThoughtTags tags={localTags} fontSize={fontSize} onRemove={removeTag} onOpenChange={setTagPopoverOpen} onRestoreFocus={() => deleteButtonRef.current?.focus({ preventScroll: true })} />
+            <ThoughtTags tags={tags} fontSize={fontSize} onRemove={removeTag} onOpenChange={setTagPopoverOpen} onRestoreFocus={() => deleteButtonRef.current?.focus({ preventScroll: true })} />
           </div>
           <span style={{ position: "absolute", right: controlSize + 6, top: "50%", width: syncMetrics.controlSize, height: 0, display: "flex", alignItems: "center", justifyContent: "center" }}>
             <SyncStatusDot entities={[{ entityType: "thought", id: thought.id, clientId: thought.client_id }]} fontSize={fontSize} onVisibilityChange={setSyncVisible} />
@@ -134,10 +125,10 @@ export function Thought({ thought, fontSize, onDragStart, onDragMove, onDragOver
 
       {menu && createPortal(
         <TagMenu
-          thought={{ ...thought, tags: localTags }}
+          thought={{ ...thought, tags }}
           x={menu.x} y={menu.y}
           onClose={() => setMenu(null)}
-          onUpdate={onTagUpdate}
+          onUpdate={updateTags}
         />,
         document.body
       )}

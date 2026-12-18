@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, mock, test } from "bun:test"
+import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test"
 import "fake-indexeddb/auto"
 import { Window } from "happy-dom"
 import { act } from "react"
@@ -6,7 +6,7 @@ import type { Root } from "react-dom/client"
 import type { Thought } from "../types"
 
 const browser = new Window({ url: "http://localhost" })
-for (const name of ["window", "document", "navigator", "localStorage", "Element", "Node", "HTMLElement", "MutationObserver", "ResizeObserver", "requestAnimationFrame", "cancelAnimationFrame"] as const) {
+for (const name of ["window", "document", "navigator", "localStorage", "Element", "Node", "HTMLElement", "MutationObserver", "ResizeObserver", "getComputedStyle", "requestAnimationFrame", "cancelAnimationFrame"] as const) {
   Object.defineProperty(globalThis, name, { configurable: true, value: name === "window" ? browser : browser[name] })
 }
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -417,6 +417,68 @@ test.each(editCases)("%s tile title editing survives %s and only saves changed t
     expect(updateTile).toHaveBeenCalledTimes(1)
   } finally {
     await act(() => useStore.setState(previous))
+  }
+})
+
+test.each(layouts)("%s thought tags update immediately and recover from rejected menu and popover edits", async (layout) => {
+  const previous = useStore.getState()
+  const thought: Thought = { id: 20, tile_id: tile.id, content: "A thought", tags: ["Work"], sort_order: 0, created_at: "" }
+  const writes: ReturnType<typeof Promise.withResolvers<void>>[] = []
+  const updateThoughtTags = mock(() => {
+    const write = Promise.withResolvers<void>()
+    writes.push(write)
+    return write.promise
+  })
+  const error = new Error("Tag edit rejected")
+  const report = spyOn(console, "error").mockImplementation(() => {})
+  const dots = () => [...host.querySelectorAll("[data-tag-dot]")].map((dot) => dot.parentElement?.getAttribute("aria-label"))
+  useStore.setState({
+    canvases: [canvas], activeCanvasId: canvas.id, tiles: [tile], thoughts: [thought], updateThoughtTags,
+    tags: ["Work", "Home"].map((name, id) => ({ id, name, color: "#123456" })),
+    tileCache: new Map([[canvas.id, [tile]]]), thoughtCache: new Map([[canvas.id, [thought]]]),
+  })
+  try {
+    await renderWorkspace(layout)
+    if (layout === "desktop") {
+      await act(() => host.querySelector('[draggable="true"] [data-thought-controls]')!
+        .dispatchEvent(new browser.MouseEvent("contextmenu", { bubbles: true })))
+    } else {
+      await act(async () => {
+        host.querySelector("[data-mobile-thought-id]")!.dispatchEvent(new browser.PointerEvent("pointerdown", {
+          bubbles: true, pointerType: "touch", isPrimary: true, button: 0,
+        }))
+        await Bun.sleep(460)
+      })
+    }
+    const home = document.querySelectorAll<HTMLButtonElement>("[data-tag-option]")[1]!
+    await act(() => home.click())
+    expect(updateThoughtTags).toHaveBeenLastCalledWith(thought.id, ["Work", "Home"])
+    expect(dots()).toEqual(["Work", "Home"])
+    expect(home.getAttribute("aria-pressed")).toBe("true")
+    await act(() => writes[0]!.reject(error))
+    expect(dots()).toEqual(["Work"])
+    expect(home.getAttribute("aria-pressed")).toBe("false")
+
+    await act(() => home.click())
+    await act(() => writes[1]!.resolve())
+    await act(() => home.click())
+    await act(() => applyRemoteEntity("thought", { ...thought, tags: ["Home", "Work"] }))
+    await act(() => writes[2]!.reject(error))
+    expect(dots()).toEqual(["Home", "Work"])
+    await act(() => pressKey(home, "Escape"))
+    await act(() => host.querySelector("[data-thought-tags-trigger]")!
+      .dispatchEvent(new browser.PointerEvent("pointerup", { bubbles: true, pointerType: "touch" })))
+    await act(() => document.querySelector<HTMLButtonElement>('[aria-label="Remove Work tag"]')!.click())
+    await act(() => Bun.sleep(10))
+    expect(updateThoughtTags).toHaveBeenLastCalledWith(thought.id, ["Home"])
+    expect(dots()).toEqual(["Home"])
+    await act(() => writes[3]!.reject(error))
+    expect(dots()).toEqual(["Home", "Work"])
+    expect(report).toHaveBeenCalledWith(error)
+    expect(updateThoughtTags).toHaveBeenCalledTimes(4)
+  } finally {
+    report.mockRestore()
+    await act(() => { root.render(null); useStore.setState(previous) })
   }
 })
 

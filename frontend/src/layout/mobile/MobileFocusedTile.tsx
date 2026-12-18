@@ -10,6 +10,7 @@ import { ThoughtText } from "../../components/ThoughtText"
 import { TagMenu } from "../../components/TagMenu"
 import { DeleteDialog } from "../../components/DeleteDialog"
 import { useThoughtEdit } from "../../hooks/useThoughtEdit"
+import { useThoughtTags } from "../../hooks/useThoughtTags"
 import { getThoughtSyncMetrics } from "../../utils/canvasFontSize"
 import { beginCrossCanvasDrag, endCrossCanvasDrag, getCrossCanvasDrag, moveCrossCanvasDrag, setThoughtDragTarget, subscribeCrossCanvasDrag, type CrossCanvasDragSession } from "../../utils/crossCanvasDrag"
 import { mobileThoughtInsertionIndex, mobileThoughtOrderIds, sameThoughtOrder } from "../../utils/mobileThoughtOrder"
@@ -134,13 +135,13 @@ export function MobileFocusedTile({ tile, thoughts, onFocusTarget }: { tile: Til
 }
 
 function MobileThought({ thought, onFocusTarget }: { thought: Thought; onFocusTarget: FocusTarget }) {
-  const { activeCanvasId, canvases, canvasFontSize, removeThought, updateThoughtTags, moveThoughtToTile, setActiveCanvas } = useStore()
+  const { activeCanvasId, canvases, canvasFontSize, removeThought, moveThoughtToTile, setActiveCanvas } = useStore()
   const syncMetrics = getThoughtSyncMetrics(canvasFontSize)
+  const { tags, updateTags, removeTag } = useThoughtTags(thought)
   const editor = useThoughtEdit(thought)
   const { editing, startEditing } = editor
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const [confirmDelete, setConfirmDelete] = useState(false)
-  const [localTags, setLocalTags] = useState(thought.tags)
   const [dragging, setDragging] = useState(false)
   const dragEndedAt = useRef(0)
   const textRef = useRef<HTMLSpanElement>(null)
@@ -148,7 +149,6 @@ function MobileThought({ thought, onFocusTarget }: { thought: Thought; onFocusTa
   const tagMenuOpenedAt = useRef(0)
   const textTap = useRef<{ pointerId: number; x: number; y: number } | null>(null)
   const longPress = useRef<{ timer: number; x: number; y: number; pointerId: number } | null>(null)
-  useEffect(() => setLocalTags(thought.tags), [thought.tags])
   useEffect(() => () => cancelLongPress(), [])
 
   function cancelLongPress() {
@@ -311,12 +311,8 @@ function MobileThought({ thought, onFocusTarget }: { thought: Thought; onFocusTa
         style={{ flex: 1, minWidth: 0, fontSize: canvasFontSize + 1, lineHeight: 1.45, color: "#222", outline: 0, cursor: "text", userSelect: "text" }}
       />
       <div style={{ height: 28, display: "flex", alignItems: "center", flexShrink: 0, alignSelf: "center" }}>
-        <ThoughtTags tags={localTags} onRestoreFocus={() => deleteButtonRef.current?.focus({ preventScroll: true })} onRemove={(tag) => {
-          const tags = localTags.filter((item) => item !== tag)
-          setLocalTags(tags)
-          void updateThoughtTags(thought.id, tags).catch(console.error)
-        }} />
-        <span onPointerDown={(event) => event.stopPropagation()} style={{ width: syncMetrics.controlSize, height: 0, marginLeft: localTags.length ? 6 : 0, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><SyncStatusDot entities={[{ entityType: "thought", id: thought.id, clientId: thought.client_id }]} fontSize={canvasFontSize} /></span>
+        <ThoughtTags tags={tags} onRestoreFocus={() => deleteButtonRef.current?.focus({ preventScroll: true })} onRemove={removeTag} />
+        <span onPointerDown={(event) => event.stopPropagation()} style={{ width: syncMetrics.controlSize, height: 0, marginLeft: tags.length ? 6 : 0, display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}><SyncStatusDot entities={[{ entityType: "thought", id: thought.id, clientId: thought.client_id }]} fontSize={canvasFontSize} /></span>
         <CloseButton ref={deleteButtonRef} onClick={(event) => { event.stopPropagation(); setConfirmDelete(true) }} ariaLabel="Delete thought" size={28} iconSize={12} />
       </div>
       {confirmDelete && <DeleteDialog
@@ -326,7 +322,7 @@ function MobileThought({ thought, onFocusTarget }: { thought: Thought; onFocusTa
         onClose={() => setConfirmDelete(false)}
         onDelete={() => { setConfirmDelete(false); removeThought(thought.id) }}
       />}
-      {menu && createPortal(<TagMenu thought={{ ...thought, tags: localTags }} x={menu.x} y={menu.y} onClose={() => setMenu(null)} onUpdate={async (tags) => { setLocalTags(tags); await updateThoughtTags(thought.id, tags) }} />, document.body)}
+      {menu && createPortal(<TagMenu thought={{ ...thought, tags }} x={menu.x} y={menu.y} onClose={() => setMenu(null)} onUpdate={updateTags} />, document.body)}
     </div>
   )
 }

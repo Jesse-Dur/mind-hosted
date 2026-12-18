@@ -32,6 +32,10 @@ function removeThoughtFromCache(cache: Map<number, Thought[]>, id: number) {
   return next
 }
 
+// A second edit can start before the first write fails. Skip failed edits
+// when rolling back, even if the promises settle out of order.
+const rejectedTagEdits = new WeakMap<string[], string[]>()
+
 export const createThoughtSlice: StoreSlice<ThoughtSlice> = (set, get) => ({
   thoughtStableKeys: new Map<number, number>(),
 
@@ -187,25 +191,27 @@ export const createThoughtSlice: StoreSlice<ThoughtSlice> = (set, get) => ({
 
   updateThoughtTags: async (id, tags) => {
     get().assertBillingEditingAllowed()
-    let updatedThought: Thought | undefined
-    set((s) => {
-      const thoughtCache = new Map(s.thoughtCache)
-      for (const [canvasId, thoughts] of thoughtCache) {
-        thoughtCache.set(canvasId, thoughts.map((thought) => {
-          if (thought.id !== id) return thought
-          updatedThought = { ...thought, tags }
-          return updatedThought
-        }))
-      }
-      return {
-        thoughts: s.thoughts.map((thought) => {
-          if (thought.id !== id) return thought
-          updatedThought = { ...thought, tags }
-          return updatedThought
-        }),
-        thoughtCache,
-      }
-    })
-    if (updatedThought) await enqueueUpsert("thought", updatedThought)
+    const previous = findThoughtInState(id, get().thoughts, get().thoughtCache)
+    if (!previous) return
+    const next = [...tags]
+    function applyTags(change: (thought: Thought) => Thought) {
+      set((s) => {
+        const thoughtCache = new Map(s.thoughtCache)
+        for (const [canvasId, thoughts] of thoughtCache) thoughtCache.set(canvasId, thoughts.map(change))
+        return { thoughts: s.thoughts.map(change), thoughtCache }
+      })
+    }
+
+    applyTags((thought) => thought.id === id ? { ...thought, tags: next } : thought)
+    try {
+      await enqueueUpsert("thought", { ...previous, tags: next })
+    } catch (error) {
+      let restore = previous.tags
+      while (rejectedTagEdits.has(restore)) restore = rejectedTagEdits.get(restore)!
+      rejectedTagEdits.set(next, restore)
+      // Only this write owns the new array. Leave newer edits and sync updates intact.
+      applyTags((thought) => thought.tags === next ? { ...thought, tags: restore } : thought)
+      throw error
+    }
   },
 })
