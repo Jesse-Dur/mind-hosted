@@ -1013,6 +1013,20 @@ describe("frontend store optimistic updates", () => {
     }
   })
 
+  test("a failed thought tag queue write leaves the saved thought unchanged", async () => {
+    const original = thought({ tags: ["Work"] })
+    useStore.setState({ thoughts: [original] })
+    await useStore.getState().updateThoughtTags(original.id, ["Saved"])
+    const put = spyOn(syncDb.outbox, "put").mockRejectedValue(new Error("Queue write failed"))
+    try {
+      await expect(useStore.getState().updateThoughtTags(original.id, ["Rejected"])).rejects.toThrow("Queue write failed")
+      expect(useStore.getState().thoughts[0]?.tags).toEqual(["Saved"])
+      expect((await syncDb.entities.toArray())[0]?.data).toMatchObject({ tags: ["Saved"] })
+    } finally {
+      put.mockRestore()
+    }
+  })
+
   test("renaming a tag updates local thought labels and queues the tag", async () => {
     useStore.setState({
       tags: [tag({ id: 40, name: "old" })],

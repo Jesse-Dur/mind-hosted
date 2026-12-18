@@ -12,7 +12,7 @@ export function useThoughtTags(thought: Thought) {
       await useStore.getState().updateThoughtTags(thought.id, next)
     } catch (error) {
       // A newer edit or a sync update may already have replaced this one.
-      setTags((current) => current === next ? tags : current)
+      setTags((current) => current === next ? thought.tags : current)
       console.error(error)
     }
   }

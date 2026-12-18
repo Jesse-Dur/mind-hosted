@@ -86,7 +86,7 @@ Selection-drag regression checks start with a collapsed caret in the active thou
 
 Desktop and mobile editing tests cover tile titles and thought text. Canvas rename tests cover the tab bar shared by both layouts. Open drafts survive creation acknowledgements and client ID assignment for older records. Saving targets the current ID, including when the desktop editor blurs as its canvas fades out. Leaving an untouched editor preserves a remote change. Escape discards tile and thought drafts and displays the latest saved text.
 
-Desktop and mobile thought tag tests open the menu by right-click or long press and remove tags through the popover. They check that edits appear immediately, rejected writes restore the previous tags, and a late failure leaves newer tags intact. Store tests cover consecutive failures in both the visible list and the canvas cache.
+Desktop and mobile thought tag tests open the menu by right-click or long press and remove tags through the popover. They check that edits appear immediately, rejected writes restore the previous tags, and a late failure leaves newer tags intact. Store tests cover consecutive failures in the visible list and canvas cache. A failed queue write also leaves the saved thought unchanged in IndexedDB.
 
 Desktop drag and resize checks use the real hook with in-memory writes. Rejected drops, cross-canvas no-ops, missing canvas rectangles, and rejected resizes restore transitions. Successful releases flush final geometry before transitions resume. Delayed completions cannot end a newer gesture. Checks also cover remounting, a click after a pending write, and Canvas-style delayed tile props.
 

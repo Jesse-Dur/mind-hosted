@@ -204,7 +204,7 @@ export const createThoughtSlice: StoreSlice<ThoughtSlice> = (set, get) => ({
 
     applyTags((thought) => thought.id === id ? { ...thought, tags: next } : thought)
     try {
-      await enqueueUpsert("thought", { ...previous, tags: next })
+      await enqueueUpsert("thought", { ...previous, tags: next }, { atomic: true })
     } catch (error) {
       let restore = previous.tags
       while (rejectedTagEdits.has(restore)) restore = rejectedTagEdits.get(restore)!
