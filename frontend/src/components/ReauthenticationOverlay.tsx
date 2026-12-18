@@ -1,19 +1,25 @@
 import { SignInButton } from "@clerk/clerk-react"
+import { useDialogFocus } from "./DialogFrame"
 
 export function ReauthenticationOverlay({ hasLocalData }: { hasLocalData: boolean }) {
+  // Clerk opens its own sign-in modal in a separate portal.
+  const zIndex = 800
+  const ref = useDialogFocus({ zIndex, allowExternalPortal: true })
   return (
     <div
       role="presentation"
       style={{
         position: "fixed",
         inset: 0,
-        zIndex: 800,
+        zIndex,
         background: "rgba(235, 235, 238, 0.62)",
         backdropFilter: "grayscale(0.3)",
         WebkitBackdropFilter: "grayscale(0.3)",
       }}
     >
       <section
+        ref={ref}
+        tabIndex={-1}
         role="dialog"
         aria-modal="true"
         aria-labelledby="reauthentication-title"
