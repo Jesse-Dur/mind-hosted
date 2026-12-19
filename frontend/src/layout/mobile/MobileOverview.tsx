@@ -353,11 +353,8 @@ export function MobileOverview({ focusedTileId, onFocusTile }: { focusedTileId: 
         if (!overlaps) { found = { x, y }; break outer }
       }
     }
-    const known = new Set(tiles.map((tile) => optimisticIdentityKey(tile, "tile")))
-    const pending = addTile({ title: "New Tile", ...found, width, height, importance: 1, visible: true, canvas_id: activeCanvasId })
-    const created = useStore.getState().tiles.find((tile) => !known.has(optimisticIdentityKey(tile, "tile")))
-    if (created) onFocusTile(created.id, activeCanvasId)
-    void pending.catch(console.error)
+    const creation = addTile({ title: "New Tile", ...found, width, height, importance: 1, visible: true, canvas_id: activeCanvasId })
+    if (creation) onFocusTile(creation.entity.id, creation.entity.canvas_id)
   }
 
   function dismissUndo(notice: Undo) {

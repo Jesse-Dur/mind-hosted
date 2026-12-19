@@ -67,6 +67,7 @@ function dismissLimitNotice(notice: BillingLimitNotice) {
 
 export function CreationLimitNotice({ tabsVisible }: { tabsVisible: boolean }) {
   const notice = useStore((state) => state.billingCreationLimitNotice)
+  const spotlightOpen = useStore((state) => state.spotlightOpen)
   const { statusProps, exiting, dismiss } = useTemporaryNotice(notice, {
     durationMs: AUTO_DISMISS_MS,
     autoExitMs: FADE_OUT_MS,
@@ -75,17 +76,17 @@ export function CreationLimitNotice({ tabsVisible }: { tabsVisible: boolean }) {
   const resetWindow = formatResetWindow(notice?.resetAt)
 
   if (!notice) return null
+  const aboveSpotlight = spotlightOpen && notice.feature === "tiles"
 
   return (
     <div
       {...statusProps}
       style={{
         position: "fixed",
-        top: tabsVisible ? 72 : 48,
+        ...(aboveSpotlight ? { bottom: 16, zIndex: 101 } : { top: tabsVisible ? 72 : 48, zIndex: 66 }),
         left: "50%",
         transform: exiting ? "translateX(-50%) translateY(-4px)" : "translateX(-50%)",
         opacity: exiting ? 0 : 1,
-        zIndex: 66,
         width: "min(560px, calc(100vw - 32px))",
         padding: "10px 12px",
         borderRadius: 10,

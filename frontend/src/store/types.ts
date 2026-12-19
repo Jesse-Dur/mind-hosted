@@ -10,10 +10,11 @@ export type CanvasDeleteOptions =
   | { mode: "deleteContents" }
   | { mode: "moveContents"; targetCanvasId: number }
 
-export type CanvasCreation = {
-  canvas: Canvas
-  persisted: Promise<Canvas>
-}
+// Null means creation was blocked. Persistence covers the local sync queue, not server acknowledgement.
+export type CreationResult<T> = {
+  entity: T
+  persisted: Promise<T>
+} | null
 
 export type ThoughtMoveOptions = {
   sourceCanvasId?: number | null
@@ -54,7 +55,7 @@ export interface CanvasSlice {
   activeCanvasId: number | null
   loadCanvases: () => Promise<number | null>
   setActiveCanvas: (id: number) => void
-  addCanvas: (name: string) => CanvasCreation | null
+  addCanvas: (name: string) => CreationResult<Canvas>
   updateCanvas: (id: number, data: Partial<Pick<Canvas, "name" | "sort_order" | "is_favourite">>) => Promise<void>
   removeCanvas: (id: number, options: CanvasDeleteOptions) => Promise<void>
   removeCanvasIfEmpty: (id: number) => Promise<boolean>
@@ -73,7 +74,7 @@ export interface CanvasDataSlice {
 }
 
 export interface TileSlice {
-  addTile: (tile: Omit<Tile, "id" | "created_at">) => Promise<void>
+  addTile: (tile: Omit<Tile, "id" | "created_at">) => CreationResult<Tile>
   moveTileLocal: (id: number, data: Partial<Tile>, fallbackTile?: Tile) => void
   updateTile: (id: number, data: Partial<Tile>) => Promise<void | Tile>
   moveTileToCanvas: (id: number, targetCanvasId: number, x: number, y: number) => Promise<void>
@@ -82,8 +83,8 @@ export interface TileSlice {
 
 export interface ThoughtSlice {
   thoughtStableKeys: Map<number, number>
-  addThought: (thought: Omit<Thought, "id" | "created_at">) => Promise<void>
-  addThoughtToTile: (tileId: number, content: string, tags: string[]) => Promise<void>
+  addThought: (thought: Omit<Thought, "id" | "created_at">) => CreationResult<Thought>
+  addThoughtToTile: (tileId: number, content: string, tags: string[]) => CreationResult<Thought>
   adoptTemporaryTileThoughts: (temporaryTileId: number, savedTileId: number) => Promise<void>
   discardThoughtsForTile: (tileId: number) => void
   moveThoughtToTile: (id: number, tileId: number, options?: ThoughtMoveOptions) => Promise<void>

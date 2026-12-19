@@ -18,6 +18,8 @@ Object.assign(globalThis, {
 mock.module("@clerk/clerk-react", () => ({ useAuth: () => ({ getToken: async () => "test-token" }) }))
 const { createRoot } = await import("react-dom/client")
 const { useMicRecording } = await import("./useMicRecording")
+const { useStore } = await import("../store")
+const { CreationLimitNotice } = await import("../components/CreationLimitNotice")
 const { Spotlight } = await import("../components/Spotlight")
 const { syncDb } = await import("../sync/localDb")
 
@@ -303,13 +305,47 @@ test("closing during transcription ignores a late result", async () => {
   expect(transcript).not.toHaveBeenCalled()
 })
 
-describe("Spotlight microphone events", () => {
+describe("Spotlight", () => {
   async function open(openedByMic = false) {
     const close = mock(() => {})
     root = createRoot(host)
-    await act(async () => root!.render(<StrictMode><Spotlight openedByMic={openedByMic} onClose={close} /></StrictMode>))
+    await act(async () => root!.render(<StrictMode>
+      <CreationLimitNotice tabsVisible />
+      <Spotlight openedByMic={openedByMic} onClose={close} />
+    </StrictMode>))
     return close
   }
+  test("a blocked tile keeps the query open and an accepted retry closes immediately", async () => {
+    const previous = useStore.getState()
+    useStore.setState({ spotlightOpen: true, canCreateBillingFeature: () => false })
+    try {
+      const close = await open()
+      const input = host.querySelector("input")!
+      await act(() => {
+        Object.getOwnPropertyDescriptor(browser.HTMLInputElement.prototype, "value")!.set!.call(input, "Trip plans")
+        input.dispatchEvent(new Event("input", { bubbles: true }))
+      })
+      const create = () => act(() => host.querySelector<HTMLElement>('[data-value="__action__new_tile"]')!.click())
+      await create()
+      expect(close).not.toHaveBeenCalled()
+      expect(input.value).toBe("Trip plans")
+      expect(useStore.getState().billingCreationLimitNotice?.feature).toBe("tiles")
+      const notice = host.querySelector<HTMLElement>('[role="status"]')!
+      expect(notice.textContent).toContain("delete tiles")
+      expect(Number(notice.style.zIndex)).toBeGreaterThan(Number(input.closest<HTMLElement>('[style*="position: fixed"]')!.style.zIndex))
+
+      const pending = deferred<void>()
+      await act(() => useStore.setState({ addTile: (data) => {
+        const entity = { ...data, id: -1, created_at: "" }
+        return { entity, persisted: pending.promise.then(() => entity) }
+      } }))
+      await create()
+      expect(close).toHaveBeenCalledTimes(1)
+      pending.resolve()
+    } finally {
+      await act(() => useStore.setState(previous))
+    }
+  })
   test("click then Escape cancels without closing Spotlight or retaining the microphone", async () => {
     const close = await open()
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Voice input"]')!.click())
