@@ -1,31 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from "react"
 import { createPortal } from "react-dom"
 import { useStore } from "../store"
-import { serverClientId } from "../sync/ids"
-import { syncEntityKey } from "../sync/status"
+import { selectEntitySyncStatus, type SyncStatusSource } from "../sync/entitySyncStatus"
 import { SYNC_STATE_LABEL, syncIndicatorKind, syncStateColor } from "../sync/statusPresentation"
-import type { SyncActivityRecord, SyncActivityState, SyncEntityStatus, SyncEntityType, SyncVisualState } from "../sync/types"
+import type { SyncEntityStatus, SyncVisualState } from "../sync/types"
 import { ConfirmationDialog } from "./ConfirmationDialog"
 import { DialogFrame } from "./DialogFrame"
 import { SavingSpinner } from "./SavingSpinner"
 import { DEFAULT_CANVAS_FONT_SIZE, getThoughtSyncMetrics } from "../utils/canvasFontSize"
-
-type EntityIdentity = {
-  entityType: SyncEntityType
-  id: number
-  clientId?: string | null
-}
-
-const STATE_PRIORITY: Record<SyncVisualState, number> = {
-  synced: 0,
-  pending: 1,
-  local_only: 2,
-  error: 3,
-}
-
-function identityClientId(identity: EntityIdentity) {
-  return identity.clientId ?? serverClientId(identity.entityType, identity.id)
-}
 
 function SyncConfirmation({ kind, disabled, onConfirm }: { kind: "keep" | "discard"; disabled: boolean; onConfirm: () => void }) {
   const [open, setOpen] = useState(false)
@@ -133,30 +115,14 @@ function SyncStateVisual({ state, spinnerSize = 12, onVisibilityChange }: { stat
   return <><style>{`@keyframes syncLocalOnlyIn { from { opacity: 0; transform: scale(.7) } to { opacity: 1; transform: scale(1) } }`}</style><span aria-hidden style={{ width: 9, height: 9, flexShrink: 0, borderRadius: "50%", background: "transparent", border: `1.5px solid ${syncStateColor("local_only")}`, boxSizing: "border-box", animation: "syncLocalOnlyIn 180ms cubic-bezier(.2,.8,.2,1)" }} /></>
 }
 
-export function SyncStatusDot({ entities, appearance = "indicator", fallbackState, activity, onVisibilityChange, fontSize = DEFAULT_CANVAS_FONT_SIZE }: { entities: EntityIdentity[]; appearance?: "indicator" | "text"; fallbackState?: SyncActivityState; activity?: SyncActivityRecord; onVisibilityChange?: (visible: boolean) => void; fontSize?: number }) {
+export function SyncStatusDot({ entities, appearance = "indicator", fallbackState, activity, onVisibilityChange, fontSize = DEFAULT_CANVAS_FONT_SIZE }: SyncStatusSource & { appearance?: "indicator" | "text"; onVisibilityChange?: (visible: boolean) => void; fontSize?: number }) {
   const { spinnerSize, controlSize } = getThoughtSyncMetrics(fontSize)
   const statusMap = useStore((state) => state.syncEntityStatuses)
   const [open, setOpen] = useState(false)
-  const entityStatuses = useMemo(() => entities
-    .map((identity) => statusMap.get(syncEntityKey(identity.entityType, identityClientId(identity))))
-    .filter((status): status is SyncEntityStatus => Boolean(status))
-    .sort((left, right) => STATE_PRIORITY[right.state] - STATE_PRIORITY[left.state] || right.updatedAt - left.updatedAt), [entities, statusMap])
-  const statuses = useMemo(() => {
-    if (!activity || activity.state === "discarded" || activity.state === "synced") return activity ? [] : entityStatuses
-    return [{
-      key: `operation:${activity.opId}`,
-      entityType: activity.entityType,
-      clientId: activity.clientId,
-      state: activity.state,
-      opId: activity.opId,
-      action: activity.action,
-      error: activity.error,
-      updatedAt: activity.updatedAt,
-    } satisfies SyncEntityStatus]
-  }, [activity, entityStatuses])
-  const status = statuses[0]
-  const visibleState = activity?.state ?? status?.state ?? fallbackState
-  const acknowledgementKey = visibleState === "synced" ? `${status?.key ?? activity?.opId ?? "fallback"}:${status?.updatedAt ?? activity?.updatedAt ?? 0}` : null
+  const { statuses, visibleState, acknowledgementKey, label, interactive } = useMemo(
+    () => selectEntitySyncStatus(statusMap, { entities, activity, fallbackState }),
+    [statusMap, entities, activity, fallbackState],
+  )
   // An acknowledgement can arrive before we render pending, or the status can
   // clear directly. Keep the slot only until the spinner finishes in either case.
   const [showSpinner, setShowSpinner] = useState(false)
@@ -167,12 +133,10 @@ export function SyncStatusDot({ entities, appearance = "indicator", fallbackStat
   const visible = appearance === "text" ? Boolean(visibleState)
     : showSpinner || Boolean(visibleState && visibleState !== "synced")
   useLayoutEffect(() => { onVisibilityChange?.(visible) }, [visible, onVisibilityChange])
-  const interactive = Boolean(status?.opId && (status.state === "error" || status.state === "local_only"))
   useEffect(() => {
     if (open && !interactive) setOpen(false)
   }, [interactive, open])
   if (!visible) return null
-  const label = visibleState ? SYNC_STATE_LABEL[visibleState] : undefined
 
   const trigger = appearance === "text" && visibleState
     ? interactive

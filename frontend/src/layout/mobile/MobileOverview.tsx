@@ -1,5 +1,6 @@
 import "../../styles/tileGeometry.css"
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react"
+import { useTemporaryNotice } from "../../hooks/useTemporaryNotice"
 import { useStore } from "../../store"
 import { beginCrossCanvasDrag, endCrossCanvasDrag, getCrossCanvasDrag, moveCrossCanvasDrag, subscribeCrossCanvasDrag } from "../../utils/crossCanvasDrag"
 import { suppressNativeSelection } from "../../utils/mobileGestureSelection"
@@ -102,21 +103,6 @@ export function MobileOverview({ focusedTileId, onFocusTile }: { focusedTileId: 
     if (draftFrameRef.current !== null) window.cancelAnimationFrame(draftFrameRef.current)
     if (getCrossCanvasDrag()?.kind === "tile") endCrossCanvasDrag()
   }, [])
-
-  useEffect(() => {
-    if (!undo) return
-    const dismiss = (event: PointerEvent) => {
-      const toast = hostRef.current?.querySelector("[data-mobile-tile-undo]")
-      if (toast && event.composedPath().includes(toast)) return
-      setUndo(null)
-    }
-    window.addEventListener("pointerdown", dismiss, true)
-    const timer = window.setTimeout(() => setUndo(null), 8000)
-    return () => {
-      window.removeEventListener("pointerdown", dismiss, true)
-      window.clearTimeout(timer)
-    }
-  }, [undo])
 
   const padding = 12
   const scale = Math.max(0.01, Math.min((size.width - padding * 2) / canvasWidth, (size.height - padding * 2) / canvasHeight))
@@ -367,25 +353,26 @@ export function MobileOverview({ focusedTileId, onFocusTile }: { focusedTileId: 
         if (!overlaps) { found = { x, y }; break outer }
       }
     }
-    const known = new Set(tiles.map((tile) => optimisticIdentityKey(tile, "tile")))
-    const pending = addTile({ title: "New Tile", ...found, width, height, importance: 1, visible: true, canvas_id: activeCanvasId })
-    const created = useStore.getState().tiles.find((tile) => !known.has(optimisticIdentityKey(tile, "tile")))
-    if (created) onFocusTile(created.id, activeCanvasId)
-    void pending.catch(console.error)
+    const creation = addTile({ title: "New Tile", ...found, width, height, importance: 1, visible: true, canvas_id: activeCanvasId })
+    if (creation) onFocusTile(creation.entity.id, creation.entity.canvas_id)
+  }
+
+  function dismissUndo(notice: Undo) {
+    setUndo((current) => current === notice ? null : current)
   }
 
   function undoLastChange() {
     if (!undo) return
     const state = useStore.getState()
     const current = findMobileGestureTile(undo.tileKey, state.tiles, state.tileCache)
-    if (!current) { setUndo(null); return }
+    if (!current) { dismissUndo(undo); return }
     const beforeCanvasId = mobileGestureCanvasId(undo.beforeCanvasId, undo.beforeCanvasKey, state.canvases)
     if (beforeCanvasId !== null && current.canvas_id !== beforeCanvasId) {
       void state.moveTileToCanvas(current.id, beforeCanvasId, undo.before.x, undo.before.y)
     } else {
       void state.updateTile(current.id, undo.before)
     }
-    setUndo(null)
+    dismissUndo(undo)
   }
 
   return (
@@ -428,15 +415,26 @@ export function MobileOverview({ focusedTileId, onFocusTile }: { focusedTileId: 
           </svg>
         </button>
       )}
-      {undo && <MobileUndoToast onDismiss={() => setUndo(null)} onUndo={undoLastChange} />}
+      {undo && <MobileUndoToast undo={undo} onDismiss={dismissUndo} onUndo={undoLastChange} />}
     </div>
   )
 }
 
-function MobileUndoToast({ onDismiss, onUndo }: { onDismiss: () => void; onUndo: () => void }) {
+function MobileUndoToast({ undo, onDismiss, onUndo }: { undo: Undo; onDismiss: (notice: Undo) => void; onUndo: () => void }) {
+  const { statusProps, exiting, dismiss, startExit } = useTemporaryNotice(undo, { durationMs: 8000, onDismiss })
+  const toastRef = useRef<HTMLDivElement>(null)
   const pointerRef = useRef<{ id: number; startX: number; startY: number } | null>(null)
   const [offset, setOffset] = useState({ x: 0, y: 0 })
-  const [dismissing, setDismissing] = useState(false)
+
+  useLayoutEffect(() => {
+    pointerRef.current = null
+    setOffset((current) => current.x || current.y ? { x: 0, y: 0 } : current)
+    const dismissOutside = (event: PointerEvent) => {
+      if (toastRef.current && !event.composedPath().includes(toastRef.current)) dismiss()
+    }
+    window.addEventListener("pointerdown", dismissOutside, true)
+    return () => window.removeEventListener("pointerdown", dismissOutside, true)
+  }, [dismiss])
 
   function begin(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0 || (event.target as HTMLElement).closest("button")) return
@@ -462,16 +460,15 @@ function MobileUndoToast({ onDismiss, onUndo }: { onDismiss: () => void; onUndo:
       return
     }
     const horizontal = Math.abs(delta.x) >= Math.abs(delta.y)
-    setDismissing(true)
     setOffset(horizontal
       ? { x: Math.sign(delta.x || 1) * window.innerWidth, y: delta.y }
       : { x: delta.x, y: Math.sign(delta.y || 1) * 120 })
-    window.setTimeout(onDismiss, 150)
+    startExit(150)
   }
 
   return (
-    <div data-mobile-tile-undo style={{ position: "absolute", left: "50%", bottom: 9, zIndex: 9, transform: "translateX(-50%)", touchAction: "none" }}>
-      <div onPointerDown={begin} onPointerMove={move} onPointerUp={(event) => finish(event)} onPointerCancel={(event) => finish(event, true)} style={{ transform: `translate3d(${offset.x}px,${offset.y}px,0)`, opacity: Math.max(0.2, 1 - Math.hypot(offset.x, offset.y) / 150), transition: pointerRef.current && !dismissing ? "none" : "transform 150ms ease, opacity 150ms ease", display: "flex", alignItems: "center", gap: 10, padding: "7px 8px 7px 11px", background: "#262626", color: "#fff", borderRadius: 9, boxShadow: "0 6px 18px rgba(0,0,0,.2)", fontSize: 11, whiteSpace: "nowrap", userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none" }}>
+    <div {...statusProps} ref={toastRef} data-mobile-tile-undo style={{ position: "absolute", left: "50%", bottom: 9, zIndex: 9, transform: "translateX(-50%)", touchAction: "none" }}>
+      <div onPointerDown={begin} onPointerMove={move} onPointerUp={(event) => finish(event)} onPointerCancel={(event) => finish(event, true)} style={{ transform: `translate3d(${offset.x}px,${offset.y}px,0)`, opacity: Math.max(0.2, 1 - Math.hypot(offset.x, offset.y) / 150), transition: pointerRef.current && !exiting ? "none" : "transform 150ms ease, opacity 150ms ease", display: "flex", alignItems: "center", gap: 10, padding: "7px 8px 7px 11px", background: "#262626", color: "#fff", borderRadius: 9, boxShadow: "0 6px 18px rgba(0,0,0,.2)", fontSize: 11, whiteSpace: "nowrap", userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none" }}>
         <span>Tile updated</span>
         <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={onUndo} style={{ border: 0, borderRadius: 6, padding: "4px 7px", background: "#fff", color: "#222", fontWeight: 750 }}>Undo</button>
       </div>

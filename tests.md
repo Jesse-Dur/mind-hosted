@@ -86,6 +86,10 @@ Selection-drag regression checks start with a collapsed caret in the active thou
 
 Desktop and mobile editing tests cover tile titles and thought text. Canvas rename tests cover the tab bar shared by both layouts. Open drafts survive creation acknowledgements and client ID assignment for older records. Saving targets the current ID, including when the desktop editor blurs as its canvas fades out. Leaving an untouched editor preserves a remote change. Escape discards tile and thought drafts and displays the latest saved text.
 
+Desktop and mobile thought tag tests open the menu by right-click or long press and remove tags through the popover. They check that edits appear immediately, rejected writes restore the previous tags, and a late failure leaves newer tags intact. Store tests cover consecutive failures in the visible list and canvas cache. A failed queue write also leaves the saved thought unchanged in IndexedDB.
+
+Tab bar tests cover the 500 ms tooltip hover delay, immediate focus, and cancellation when the tab menu opens. They check that reopening interrupts the 160 ms tooltip fade or 180 ms desktop tab bar slide, that unmounting clears the exit timer, and that reduced motion skips both animations.
+
 Desktop drag and resize checks use the real hook with in-memory writes. Rejected drops, cross-canvas no-ops, missing canvas rectangles, and rejected resizes restore transitions. Successful releases flush final geometry before transitions resume. Delayed completions cannot end a newer gesture. Checks also cover remounting, a click after a pending write, and Canvas-style delayed tile props.
 
 Spotlight checks use the real component with an isolated database. Workspace deletion, creation, and moves update search while it stays open; background Past refresh and restoration update Past results.
@@ -101,6 +105,7 @@ Preference recovery checks mount the real App in an isolated browser harness wit
 - Sign-in modal compatibility checks cover Clerk's focus selectors when the page recovers the native matching method from a temporary blank frame.
 - Microphone lifecycle checks mount the shared recording hook and Spotlight in Happy DOM with simulated media devices. Button, typing, shortcut, silence, Escape, dismissal, and page exit release every audio track and close the audio context. Checks cover pending permission cancellation, setup and recorder failures, final audio chunks, rapid restarts, ignored late transcription results, and shortcut startup under React Strict Mode.
 - Completed upserts keep separate durable operations and flush in order for each entity, preserving their History actions.
+- Sync status tests cover priority and recency across a tile and its thoughts, History labels and actions for individual operations, missing records, and repeated acknowledgements.
 - Local History reads start with a bounded page, retain old pending/error/device-only entries, and load every retained entry on demand. Hidden acknowledgement markers remain durable without filling visible pages.
 - Paging upgrades index existing visible activity without deleting hidden markers. Status notifications are batched, and an update arriving during a read receives a follow-up refresh.
 - Visible acknowledgements outside loaded pages refresh History even when another operation on the same entity needs attention. Hidden operations and previous account generations do not advance the refresh marker.
@@ -119,6 +124,7 @@ Preference recovery checks mount the real App in an isolated browser harness wit
 - Operations with temporary parents wait until the parent has a server id.
 - Server-id adoption rewrites cached children and pending payloads.
 - Tile moves, cross-canvas drops, resizing, and Undo survive creation sync before, during, and after the gesture commit. Adoption preserves the dropped frame even when its local entity write finishes before its outbox row.
+- Billing limit banners and mobile Undo toasts keep their own timeouts when replaced during a fade or swipe. Tests cover unmounting, View Plans, manual dismissal, outside presses, and undoing the latest tile change.
 - Tile gestures and Undo resolve their source canvas after its temporary ID is adopted.
 - Rendering the mobile overview after server-ID adoption keeps the dragged tile's original hidden while other tiles remain visible.
 - Mobile thought drag references adopt thought, tile, and canvas IDs without duplicating the focused preview. Browser gesture checks confirm that the drop uses the current ID and ignores another pointer's release.
@@ -142,7 +148,8 @@ Preference recovery checks mount the real App in an isolated browser harness wit
 - Cached canvas refreshes publish snapshot removals with their animation revision, and signing out resets it.
 - Remote deletes do not remove locally dirty entities.
 - Remote canvas deletes with `moveContents` move cached child tiles.
-- Optimistic canvas creation updates state and queues sync.
+- Canvas, tile and thought creation return the new item immediately. The persistence promise resolves when the local sync queue accepts the write and rejects if that write fails.
+- Plan limits preserve the thought draft, its tag suggestion and the Spotlight query. The mobile overview focuses the returned tile even if another tile appears at the same time.
 - Optimistic tag rename updates visible thought labels, cached thought labels, and queues sync.
 - Rapid canvas -> tile -> thought creation queues the dependency chain.
 - Rapid tile create -> move coalesces to the final canvas and position.

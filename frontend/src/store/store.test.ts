@@ -977,7 +977,8 @@ describe("frontend store optimistic updates", () => {
   test("adding a canvas updates visible state and queues a sync operation", async () => {
     const creation = useStore.getState().addCanvas("Ideas")
     if (!creation) throw new Error("Expected canvas creation to succeed")
-    await creation.persisted
+    expect(useStore.getState().canvases[0]).toBe(creation.entity)
+    expect(await creation.persisted).toBe(creation.entity)
 
     const state = useStore.getState()
     const records = await syncDb.outbox.toArray()
@@ -986,6 +987,45 @@ describe("frontend store optimistic updates", () => {
     expect(state.canvases[0]?.name).toBe("Ideas")
     expect(records).toHaveLength(1)
     expect(records[0]?.entityType).toBe("canvas")
+  })
+
+  test("rejected thought tag writes roll back visible and cached tags without undoing a later edit", async () => {
+    const original = thought({ tags: ["Work"] })
+    useStore.setState({ thoughts: [original], thoughtCache: new Map([[10, [original]]]) })
+    const { updateThoughtTags } = useStore.getState()
+    const put = spyOn(syncDb.entities, "put").mockRejectedValue(new Error("Write failed"))
+    try {
+      const first = updateThoughtTags(original.id, ["Home"])
+      const second = updateThoughtTags(original.id, [])
+      expect(useStore.getState().thoughts[0]?.tags).toEqual([])
+      expect(useStore.getState().thoughtCache.get(10)?.[0]?.tags).toEqual([])
+      await expect(Promise.allSettled([first, second])).resolves.toMatchObject([{ status: "rejected" }, { status: "rejected" }])
+      expect(useStore.getState().thoughts[0]?.tags).toEqual(original.tags)
+      expect(useStore.getState().thoughtCache.get(10)?.[0]?.tags).toEqual(original.tags)
+
+      const failed = updateThoughtTags(original.id, ["Home"])
+      const replacement = { ...original, tags: ["New"] }
+      useStore.setState({ thoughts: [replacement], thoughtCache: new Map([[10, [replacement]]]) })
+      await expect(failed).rejects.toThrow("Write failed")
+      expect(useStore.getState().thoughts[0]?.tags).toEqual(["New"])
+      expect(useStore.getState().thoughtCache.get(10)?.[0]?.tags).toEqual(["New"])
+    } finally {
+      put.mockRestore()
+    }
+  })
+
+  test("a failed thought tag queue write leaves the saved thought unchanged", async () => {
+    const original = thought({ tags: ["Work"] })
+    useStore.setState({ thoughts: [original] })
+    await useStore.getState().updateThoughtTags(original.id, ["Saved"])
+    const put = spyOn(syncDb.outbox, "put").mockRejectedValue(new Error("Queue write failed"))
+    try {
+      await expect(useStore.getState().updateThoughtTags(original.id, ["Rejected"])).rejects.toThrow("Queue write failed")
+      expect(useStore.getState().thoughts[0]?.tags).toEqual(["Saved"])
+      expect((await syncDb.entities.toArray())[0]?.data).toMatchObject({ tags: ["Saved"] })
+    } finally {
+      put.mockRestore()
+    }
   })
 
   test("renaming a tag updates local thought labels and queues the tag", async () => {
@@ -1010,18 +1050,10 @@ describe("frontend store optimistic updates", () => {
   test("rapid canvas to tile to thought creation queues a dependency chain", async () => {
     const creation = useStore.getState().addCanvas("Sprint")
     if (!creation) throw new Error("Expected canvas creation to succeed")
-    await creation.persisted
-    const tempCanvasId = creation.canvas.id
+    const tempCanvasId = creation.entity.id
+    useStore.getState().setActiveCanvas(tempCanvasId)
 
-    useStore.setState({
-      activeCanvasId: tempCanvasId,
-      tiles: [],
-      thoughts: [],
-      tileCache: new Map([[tempCanvasId, []]]),
-      thoughtCache: new Map([[tempCanvasId, []]]),
-    })
-
-    await useStore.getState().addTile({
+    const tileCreation = useStore.getState().addTile({
       client_id: null,
       canvas_id: null,
       title: "Backlog",
@@ -1032,10 +1064,23 @@ describe("frontend store optimistic updates", () => {
       importance: 1,
       visible: true,
     })
-    const tempTileId = useStore.getState().tiles[0]?.id
-    if (tempTileId === undefined) throw new Error("Expected optimistic tile")
+    if (!tileCreation) throw new Error("Expected optimistic tile")
+    const tempTileId = tileCreation.entity.id
+    const thoughtCreation = useStore.getState().addThoughtToTile(tempTileId, "Write tests", ["work"])
+    if (!thoughtCreation) throw new Error("Expected optimistic thought")
 
-    await useStore.getState().addThoughtToTile(tempTileId, "Write tests", ["work"])
+    const state = useStore.getState()
+    expect(state.tiles[0]).toBe(tileCreation.entity)
+    expect(state.tileCache.get(tempCanvasId)?.[0]).toBe(tileCreation.entity)
+    expect(state.recentLocalTileChangeIds.has(tempTileId)).toBe(true)
+    expect(state.thoughts[0]).toBe(thoughtCreation.entity)
+    expect(state.thoughtCache.get(tempCanvasId)?.[0]).toBe(thoughtCreation.entity)
+    expect(state.thoughtStableKeys.has(thoughtCreation.entity.id)).toBe(true)
+    expect(tileCreation.entity.stableKey).toBe(`tile-${tileCreation.entity.client_id}`)
+    expect(thoughtCreation.entity.stableKey).toBe(`thought-${thoughtCreation.entity.client_id}`)
+    await creation.persisted
+    expect(await tileCreation.persisted).toBe(tileCreation.entity)
+    expect(await thoughtCreation.persisted).toBe(thoughtCreation.entity)
 
     const records = await syncDb.outbox.toArray()
     const tileRecord = records.find((record) => record.entityType === "tile")
@@ -1046,6 +1091,35 @@ describe("frontend store optimistic updates", () => {
     expect(thoughtRecord?.payload).toMatchObject({ tile_id: tempTileId, content: "Write tests" })
   })
 
+  test("explicit thought order and the next appended position are visible before persistence", async () => {
+    useStore.setState({ activeCanvasId: 10 })
+    const ordered = useStore.getState().addThought({ tile_id: 20, content: "First", tags: [], sort_order: 7 })
+    const appended = useStore.getState().addThoughtToTile(20, "Next", [])
+    if (!ordered || !appended) throw new Error("Expected both thoughts")
+
+    expect(ordered.entity.sort_order).toBe(7)
+    expect(appended.entity.sort_order).toBe(8)
+    expect(useStore.getState().thoughtCache.get(10)).toEqual([ordered.entity, appended.entity])
+    expect(await ordered.persisted).toBe(ordered.entity)
+    await appended.persisted
+  })
+
+  test("a local queue failure rejects persistence after optimistic creation", async () => {
+    const error = new Error("Outbox unavailable")
+    const write = spyOn(syncDb.outbox, "put").mockRejectedValueOnce(error)
+    const log = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const creation = useStore.getState().addTile(tile())
+      if (!creation) throw new Error("Expected optimistic tile")
+      expect(useStore.getState().tiles[0]).toBe(creation.entity)
+      await expect(creation.persisted).rejects.toBe(error)
+      expect(log).toHaveBeenCalledWith(error)
+    } finally {
+      write.mockRestore()
+      log.mockRestore()
+    }
+  })
+
   test("rapid tile create then move preserves both actions and the final canvas position", async () => {
     useStore.setState({
       canvases: [canvas({ id: 10 }), canvas({ id: 11, name: "Later" })],
@@ -1054,7 +1128,7 @@ describe("frontend store optimistic updates", () => {
       thoughtCache: new Map([[10, []], [11, []]]),
     })
 
-    await useStore.getState().addTile({
+    const tileCreation = useStore.getState().addTile({
       client_id: null,
       canvas_id: null,
       title: "Move me",
@@ -1065,8 +1139,8 @@ describe("frontend store optimistic updates", () => {
       importance: 1,
       visible: true,
     })
-    const optimisticTile = useStore.getState().tiles[0]
-    if (!optimisticTile) throw new Error("Expected optimistic tile")
+    if (!tileCreation) throw new Error("Expected optimistic tile")
+    const optimisticTile = await tileCreation.persisted
 
     await useStore.getState().moveTileToCanvas(optimisticTile.id, 11, 300, 400)
 
@@ -1106,7 +1180,7 @@ describe("frontend store optimistic updates", () => {
       }),
     })
 
-    await useStore.getState().addTile({
+    const creation = useStore.getState().addTile({
       client_id: null,
       canvas_id: null,
       title: "Blocked tile",
@@ -1118,6 +1192,7 @@ describe("frontend store optimistic updates", () => {
       visible: true,
     })
 
+    expect(creation).toBeNull()
     expect(useStore.getState().tiles).toHaveLength(0)
     expect(useStore.getState().billingCreationLimitNotice?.feature).toBe("tiles")
     expect(await syncDb.outbox.toArray()).toHaveLength(0)
@@ -1148,7 +1223,7 @@ describe("frontend store optimistic updates", () => {
       }),
     })
 
-    await useStore.getState().addTile({
+    const first = useStore.getState().addTile({
       client_id: null,
       canvas_id: null,
       title: "First tile",
@@ -1160,7 +1235,7 @@ describe("frontend store optimistic updates", () => {
       visible: true,
     })
 
-    await useStore.getState().addTile({
+    const second = useStore.getState().addTile({
       client_id: null,
       canvas_id: null,
       title: "Second tile",
@@ -1172,6 +1247,9 @@ describe("frontend store optimistic updates", () => {
       visible: true,
     })
 
+    if (!first) throw new Error("Expected first tile")
+    expect(second).toBeNull()
+    await first.persisted
     const state = useStore.getState()
     const records = await syncDb.outbox.toArray()
 
@@ -1262,7 +1340,8 @@ describe("frontend store optimistic updates", () => {
       }),
     })
 
-    await useStore.getState().addThoughtToTile(20, "Blocked thought", [])
+    expect(useStore.getState().addThoughtToTile(20, "Blocked thought", [])).toBeNull()
+    expect(useStore.getState().addThought(thought())).toBeNull()
 
     expect(useStore.getState().thoughts).toHaveLength(0)
     expect(useStore.getState().billingCreationLimitNotice?.feature).toBe("thoughts")
@@ -1360,7 +1439,7 @@ describe("frontend store optimistic updates", () => {
       thoughtCache: new Map([[10, []]]),
     })
 
-    await useStore.getState().addTile({
+    const tileCreation = useStore.getState().addTile({
       client_id: null,
       canvas_id: 10,
       title: "Disposable",
@@ -1371,9 +1450,11 @@ describe("frontend store optimistic updates", () => {
       importance: 1,
       visible: true,
     })
-    const optimisticTile = useStore.getState().tiles[0]
-    if (!optimisticTile) throw new Error("Expected optimistic tile")
-    await useStore.getState().addThoughtToTile(optimisticTile.id, "Disposable thought", [])
+    if (!tileCreation) throw new Error("Expected optimistic tile")
+    const optimisticTile = await tileCreation.persisted
+    const thoughtCreation = useStore.getState().addThoughtToTile(optimisticTile.id, "Disposable thought", [])
+    if (!thoughtCreation) throw new Error("Expected optimistic thought")
+    await thoughtCreation.persisted
 
     await useStore.getState().removeTile(optimisticTile.id)
 
