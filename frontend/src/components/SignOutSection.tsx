@@ -1,4 +1,5 @@
 import { useState } from "react"
+import { createPortal } from "react-dom"
 import { useClerk } from "@clerk/clerk-react"
 import { forgetOfflineIdentity, markExplicitSignOut, rememberAuthenticatedUser } from "../auth/offlineIdentity"
 import { useStore } from "../store"
@@ -6,6 +7,7 @@ import { configureAccountDatabase, deleteAccountDatabase, getActiveSyncUserId, s
 import { quiesceSyncAccount } from "../sync/accountScope"
 import type { SyncActivityRecord } from "../sync/types"
 import { startSyncRuntime, stopSyncRuntime, waitForSyncIdle } from "../sync/engine"
+import { DialogFrame } from "./DialogFrame"
 
 const CLEAR_LOCAL_DATA_PREFERENCE = "mind:clear-local-data-on-sign-out"
 
@@ -46,6 +48,12 @@ export function SignOutSection() {
   function updateClearPreference(value: boolean) {
     setClearLocalData(value)
     localStorage.setItem(CLEAR_LOCAL_DATA_PREFERENCE, String(value))
+  }
+
+  function cancelSignOut() {
+    setConfirmCount(null)
+    setError(null)
+    setReviewOpen(false)
   }
 
   async function finishSignOut({ clear }: { clear: boolean }) {
@@ -124,22 +132,27 @@ export function SignOutSection() {
         {error && confirmCount === null && <p style={{ color: "#b42318", fontSize: 11, marginTop: 8 }}>{error}</p>}
       </section>
 
-      {confirmCount !== null && (
-        <div role="presentation" style={{ position: "fixed", inset: 0, zIndex: 450, background: "rgba(0,0,0,0.3)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}>
-          <section role="dialog" aria-modal="true" aria-label="Unsynced changes" style={{ width: "min(430px, 100%)", background: "#fff", borderRadius: 14, padding: 18, boxShadow: "0 20px 60px rgba(0,0,0,0.22)" }}>
-            <h2 style={{ fontSize: 16, marginBottom: 8 }}>{confirmCount} change{confirmCount === 1 ? " is" : "s are"} only on this device</h2>
-            <p style={{ fontSize: 12.5, color: "#666", lineHeight: 1.5 }}>You can try syncing first, keep the changes safely partitioned for this account, or permanently discard them. Discarding cannot be undone and may remove unsynced tiles and thoughts.</p>
-            <button type="button" onClick={() => setReviewOpen((value) => !value)} style={{ marginTop: 10, border: 0, background: "transparent", color: "#555", padding: 0, fontSize: 12, fontWeight: 650, cursor: "pointer" }}>{reviewOpen ? "Hide changes" : "Review changes"}</button>
-            {reviewOpen && <div style={{ marginTop: 8, maxHeight: 150, overflowY: "auto", border: "1px solid #eee", borderRadius: 8, padding: "4px 9px" }}>{reviewItems.length ? reviewItems.map((item) => <div key={item.opId} style={{ padding: "7px 0", borderBottom: "1px solid #f3f3f3", fontSize: 11.5, color: "#555" }}><span style={{ color: item.state === "error" ? "#b42318" : item.state === "local_only" ? "#b26a00" : "#777", fontWeight: 700 }}>{item.state === "local_only" ? "Only on device" : item.state === "error" ? "Failed" : "Waiting"}</span><span> · {item.summary}</span></div>) : <p style={{ padding: "7px 0", fontSize: 11.5, color: "#999" }}>Unsynced records are present, but no readable summaries are available.</p>}</div>}
-            {error && <p style={{ marginTop: 9, color: "#b42318", fontSize: 11.5 }}>{error}</p>}
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 15 }}>
-              <button type="button" disabled={busy} onClick={() => void syncThenSignOut()} style={dialogButton("primary")}>Sync, then sign out</button>
-              <button type="button" disabled={busy} onClick={() => void finishSignOut({ clear: false })} style={dialogButton("neutral")}>Keep on this device and sign out</button>
-              <button type="button" disabled={busy} onClick={() => void finishSignOut({ clear: true })} style={dialogButton("danger")}>Permanently discard and clear local data</button>
-              <button type="button" disabled={busy} onClick={() => { setConfirmCount(null); setError(null); setReviewOpen(false) }} style={dialogButton("quiet")}>Cancel</button>
-            </div>
-          </section>
-        </div>
+      {confirmCount !== null && createPortal(
+        <DialogFrame
+          label="Unsynced changes"
+          onClose={busy ? undefined : cancelSignOut}
+          closeOnBackdrop={false}
+          backdropStyle={{ position: "fixed", inset: 0, zIndex: 450, background: "rgba(0,0,0,0.3)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}
+          panelStyle={{ width: "min(430px, 100%)", background: "#fff", borderRadius: 14, padding: 18, boxShadow: "0 20px 60px rgba(0,0,0,0.22)" }}
+        >
+          <h2 style={{ fontSize: 16, marginBottom: 8 }}>{confirmCount} change{confirmCount === 1 ? " is" : "s are"} only on this device</h2>
+          <p style={{ fontSize: 12.5, color: "#666", lineHeight: 1.5 }}>You can try syncing first, keep the changes safely partitioned for this account, or permanently discard them. Discarding cannot be undone and may remove unsynced tiles and thoughts.</p>
+          <button type="button" onClick={() => setReviewOpen((value) => !value)} style={{ marginTop: 10, border: 0, background: "transparent", color: "#555", padding: 0, fontSize: 12, fontWeight: 650, cursor: "pointer" }}>{reviewOpen ? "Hide changes" : "Review changes"}</button>
+          {reviewOpen && <div style={{ marginTop: 8, maxHeight: 150, overflowY: "auto", border: "1px solid #eee", borderRadius: 8, padding: "4px 9px" }}>{reviewItems.length ? reviewItems.map((item) => <div key={item.opId} style={{ padding: "7px 0", borderBottom: "1px solid #f3f3f3", fontSize: 11.5, color: "#555" }}><span style={{ color: item.state === "error" ? "#b42318" : item.state === "local_only" ? "#b26a00" : "#777", fontWeight: 700 }}>{item.state === "local_only" ? "Only on device" : item.state === "error" ? "Failed" : "Waiting"}</span><span> · {item.summary}</span></div>) : <p style={{ padding: "7px 0", fontSize: 11.5, color: "#999" }}>Unsynced records are present, but no readable summaries are available.</p>}</div>}
+          {error && <p style={{ marginTop: 9, color: "#b42318", fontSize: 11.5 }}>{error}</p>}
+          <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 15 }}>
+            <button type="button" disabled={busy} onClick={() => void syncThenSignOut()} style={dialogButton("primary")}>Sync, then sign out</button>
+            <button type="button" disabled={busy} onClick={() => void finishSignOut({ clear: false })} style={dialogButton("neutral")}>Keep on this device and sign out</button>
+            <button type="button" disabled={busy} onClick={() => void finishSignOut({ clear: true })} style={dialogButton("danger")}>Permanently discard and clear local data</button>
+            <button type="button" disabled={busy} onClick={cancelSignOut} style={dialogButton("quiet")}>Cancel</button>
+          </div>
+        </DialogFrame>,
+        document.body,
       )}
     </>
   )

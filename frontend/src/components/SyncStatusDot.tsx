@@ -4,8 +4,34 @@ import { useStore } from "../store"
 import { selectEntitySyncStatus, type SyncStatusSource } from "../sync/entitySyncStatus"
 import { SYNC_STATE_LABEL, syncIndicatorKind, syncStateColor } from "../sync/statusPresentation"
 import type { SyncEntityStatus, SyncVisualState } from "../sync/types"
+import { ConfirmationDialog } from "./ConfirmationDialog"
+import { DialogFrame } from "./DialogFrame"
 import { SavingSpinner } from "./SavingSpinner"
 import { DEFAULT_CANVAS_FONT_SIZE, getThoughtSyncMetrics } from "../utils/canvasFontSize"
+
+function SyncConfirmation({ kind, disabled, onConfirm }: { kind: "keep" | "discard"; disabled: boolean; onConfirm: () => void }) {
+  const [open, setOpen] = useState(false)
+  const discard = kind === "discard"
+  const label = discard ? "Discard local change" : "Keep locally"
+  return (
+    <>
+      <button type="button" disabled={disabled} onClick={() => setOpen(true)} style={actionButtonStyle(discard ? "danger" : "neutral")}>{label}</button>
+      {open && (
+        <ConfirmationDialog
+          title={discard ? "Discard this local change?" : "Keep this version only on this device?"}
+          message={discard
+            ? "Mind will restore the last server-confirmed version. A never-synced creation will be removed, and a failed deletion will be restored. This cannot be undone."
+            : "It will stop retrying and will not appear on your other devices unless you choose Try syncing later."}
+          confirmLabel={label}
+          danger={discard}
+          zIndex={401}
+          onClose={() => setOpen(false)}
+          onConfirm={() => { setOpen(false); onConfirm() }}
+        />
+      )}
+    </>
+  )
+}
 
 function SyncResolutionDialog({ statuses, onClose }: { statuses: SyncEntityStatus[]; onClose: () => void }) {
   const { retrySyncOperation, keepSyncOperationLocal, discardSyncOperation } = useStore()
@@ -23,45 +49,44 @@ function SyncResolutionDialog({ statuses, onClose }: { statuses: SyncEntityStatu
   }
 
   return createPortal(
-    <div
-      role="presentation"
-      onPointerDown={(event) => { if (event.nativeEvent.composedPath()[0] === event.currentTarget) onClose() }}
-      style={{ position: "fixed", inset: 0, zIndex: 400, background: "rgba(0,0,0,0.28)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}
+    <DialogFrame
+      label="Sync status"
+      onClose={onClose}
+      backdropStyle={{ position: "fixed", inset: 0, zIndex: 400, background: "rgba(0,0,0,0.28)", display: "flex", alignItems: "center", justifyContent: "center", padding: 20 }}
+      panelStyle={{ width: "min(440px, 100%)", maxHeight: "min(620px, 85dvh)", overflowY: "auto", background: "#fff", borderRadius: 14, padding: 18, boxShadow: "0 20px 60px rgba(0,0,0,0.2)" }}
     >
-      <section role="dialog" aria-modal="true" aria-label="Sync status" style={{ width: "min(440px, 100%)", maxHeight: "min(620px, 85dvh)", overflowY: "auto", background: "#fff", borderRadius: 14, padding: 18, boxShadow: "0 20px 60px rgba(0,0,0,0.2)" }}>
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 14 }}>
-          <h2 style={{ fontSize: 16, margin: 0 }}>Sync status</h2>
-          <button type="button" onClick={onClose} aria-label="Close sync status" style={{ width: 30, height: 30, borderRadius: 99, border: "none", background: "#f3f3f3", cursor: "pointer" }}>×</button>
-        </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-          {statuses.map((status) => {
-            const disabled = busy === status.opId
-            const needsAction = status.state === "error" || status.state === "local_only"
-            return (
-              <div key={status.key} style={{ border: "1px solid #e8e8e8", borderRadius: 10, padding: 12 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                  <SyncStateVisual state={status.state} />
-                  <strong style={{ fontSize: 13 }}>{status.entityType} · {status.action ?? "saved"}</strong>
-                  <span style={{ marginLeft: "auto", fontSize: 11, color: "#888" }}>{SYNC_STATE_LABEL[status.state]}</span>
-                </div>
-                {status.state === "error" && status.error && (
-                  <pre style={{ margin: "9px 0 0", padding: 9, borderRadius: 7, background: "#fff5f5", color: "#b42318", whiteSpace: "pre-wrap", wordBreak: "break-word", font: "11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace" }}>{status.error}</pre>
-                )}
-                {status.state === "local_only" && <p style={{ margin: "9px 0 0", color: "#8a5a00", fontSize: 12, lineHeight: 1.4 }}>This version stays on this device and will not appear on your other devices until you try syncing it.</p>}
-                {status.opId && needsAction && (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 7, marginTop: 11 }}>
-                    <button type="button" disabled={disabled} onClick={() => void run(status.opId, retrySyncOperation)} style={actionButtonStyle("primary")}>{status.state === "local_only" ? "Try syncing" : "Retry now"}</button>
-                    {status.state === "error" && <button type="button" disabled={disabled} onClick={() => { if (window.confirm("Keep this version only on this device? It will stop retrying and will not appear on your other devices unless you choose Try syncing later.")) void run(status.opId, keepSyncOperationLocal) }} style={actionButtonStyle("neutral")}>Keep locally</button>}
-                    <button type="button" disabled={disabled} onClick={() => { if (window.confirm("Discard this local change? Mind will restore the last server-confirmed version. A never-synced creation will be removed, and a failed deletion will be restored. This cannot be undone.")) void run(status.opId, discardSyncOperation) }} style={actionButtonStyle("danger")}>Discard local change</button>
-                  </div>
-                )}
-                {needsAction && <p style={{ margin: "9px 0 0", color: "#aaa", fontSize: 10.5, lineHeight: 1.4 }}>Discard restores the last confirmed server version. A never-synced creation is removed; a failed deletion is restored.</p>}
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, marginBottom: 14 }}>
+        <h2 style={{ fontSize: 16, margin: 0 }}>Sync status</h2>
+        <button type="button" onClick={onClose} aria-label="Close sync status" style={{ width: 30, height: 30, borderRadius: 99, border: "none", background: "#f3f3f3", cursor: "pointer" }}>×</button>
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+        {statuses.map((status) => {
+          const disabled = busy === status.opId
+          const needsAction = status.state === "error" || status.state === "local_only"
+          return (
+            <div key={status.key} style={{ border: "1px solid #e8e8e8", borderRadius: 10, padding: 12 }}>
+              <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <SyncStateVisual state={status.state} />
+                <strong style={{ fontSize: 13 }}>{status.entityType} · {status.action ?? "saved"}</strong>
+                <span style={{ marginLeft: "auto", fontSize: 11, color: "#888" }}>{SYNC_STATE_LABEL[status.state]}</span>
               </div>
-            )
-          })}
-        </div>
-      </section>
-    </div>,
+              {status.state === "error" && status.error && (
+                <pre style={{ margin: "9px 0 0", padding: 9, borderRadius: 7, background: "#fff5f5", color: "#b42318", whiteSpace: "pre-wrap", wordBreak: "break-word", font: "11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace" }}>{status.error}</pre>
+              )}
+              {status.state === "local_only" && <p style={{ margin: "9px 0 0", color: "#8a5a00", fontSize: 12, lineHeight: 1.4 }}>This version stays on this device and will not appear on your other devices until you try syncing it.</p>}
+              {status.opId && needsAction && (
+                <div key={status.opId} style={{ display: "flex", flexWrap: "wrap", gap: 7, marginTop: 11 }}>
+                  <button type="button" disabled={disabled} onClick={() => void run(status.opId, retrySyncOperation)} style={actionButtonStyle("primary")}>{status.state === "local_only" ? "Try syncing" : "Retry now"}</button>
+                  {status.state === "error" && <SyncConfirmation kind="keep" disabled={disabled} onConfirm={() => void run(status.opId, keepSyncOperationLocal)} />}
+                  <SyncConfirmation kind="discard" disabled={disabled} onConfirm={() => void run(status.opId, discardSyncOperation)} />
+                </div>
+              )}
+              {needsAction && <p style={{ margin: "9px 0 0", color: "#aaa", fontSize: 10.5, lineHeight: 1.4 }}>Discard restores the last confirmed server version. A never-synced creation is removed; a failed deletion is restored.</p>}
+            </div>
+          )
+        })}
+      </div>
+    </DialogFrame>,
     document.body,
   )
 }

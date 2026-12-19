@@ -286,7 +286,7 @@ test("switching mobile tiles doesn't carry a pending spinner to an unrelated hea
 test("the portaled delete dialog closes only on a backdrop press", async () => {
   const close = mock(() => {})
   await act(() => root.render(<DeleteDialog title="Delete sample?" message="Sample tile" deleteLabel="Delete" onClose={close} onDelete={() => {}} />))
-  const backdrop = document.querySelector('[role="dialog"]')!
+  const backdrop = document.querySelector('[role="dialog"]')!.parentElement!
   await press(backdrop.querySelector("h2")!)
   expect(close).not.toHaveBeenCalled()
   await press(backdrop)
