@@ -86,6 +86,8 @@ Selection-drag regression checks start with a collapsed caret in the active thou
 
 Desktop and mobile editing tests cover tile titles and thought text. Canvas rename tests cover the tab bar shared by both layouts. Open drafts survive creation acknowledgements and client ID assignment for older records. Saving targets the current ID, including when the desktop editor blurs as its canvas fades out. Leaving an untouched editor preserves a remote change. Escape discards tile and thought drafts and displays the latest saved text.
 
+Tab bar tests cover the 500 ms tooltip hover delay, immediate focus, and cancellation when the tab menu opens. They check that reopening interrupts the 160 ms tooltip fade or 180 ms desktop tab bar slide, that unmounting clears the exit timer, and that reduced motion skips both animations.
+
 Desktop drag and resize checks use the real hook with in-memory writes. Rejected drops, cross-canvas no-ops, missing canvas rectangles, and rejected resizes restore transitions. Successful releases flush final geometry before transitions resume. Delayed completions cannot end a newer gesture. Checks also cover remounting, a click after a pending write, and Canvas-style delayed tile props.
 
 Spotlight checks use the real component with an isolated database. Workspace deletion, creation, and moves update search while it stays open; background Past refresh and restoration update Past results.
@@ -101,6 +103,7 @@ Preference recovery checks mount the real App in an isolated browser harness wit
 - Sign-in modal compatibility checks cover Clerk's focus selectors when the page recovers the native matching method from a temporary blank frame.
 - Microphone lifecycle checks mount the shared recording hook and Spotlight in Happy DOM with simulated media devices. Button, typing, shortcut, silence, Escape, dismissal, and page exit release every audio track and close the audio context. Checks cover pending permission cancellation, setup and recorder failures, final audio chunks, rapid restarts, ignored late transcription results, and shortcut startup under React Strict Mode.
 - Completed upserts keep separate durable operations and flush in order for each entity, preserving their History actions.
+- Sync status tests cover priority and recency across a tile and its thoughts, History labels and actions for individual operations, missing records, and repeated acknowledgements.
 - Local History reads start with a bounded page, retain old pending/error/device-only entries, and load every retained entry on demand. Hidden acknowledgement markers remain durable without filling visible pages.
 - Paging upgrades index existing visible activity without deleting hidden markers. Status notifications are batched, and an update arriving during a read receives a follow-up refresh.
 - Visible acknowledgements outside loaded pages refresh History even when another operation on the same entity needs attention. Hidden operations and previous account generations do not advance the refresh marker.

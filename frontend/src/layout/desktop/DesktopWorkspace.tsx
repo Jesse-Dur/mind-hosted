@@ -1,32 +1,20 @@
-import { useEffect, useState } from "react"
+import { usePresence } from "../../hooks/usePresence"
 import { useStore } from "../../store"
 import { Canvas } from "../../components/Canvas"
 import { Sidebar } from "../../components/Sidebar"
-import { TabBar } from "../../components/TabBar"
+import { TabBar, TAB_BAR_SLIDE_MS } from "../../components/TabBar"
 import { Tooltip } from "../../components/Tooltip"
 import { AiStatusPill } from "../../components/AiStatusPill"
 import { startSidebarWarmupOnHover } from "../../startup/workspaceStartup"
 
 export default function DesktopWorkspace() {
   const { sidebarOpen, setSidebarOpen, tabsVisible } = useStore()
-  const [tabBarVisible, setTabBarVisible] = useState(tabsVisible)
-  const [tabBarAnimating, setTabBarAnimating] = useState(false)
-
-  useEffect(() => {
-    if (tabsVisible) {
-      setTabBarVisible(true)
-      setTabBarAnimating(false)
-      return
-    }
-    setTabBarAnimating(true)
-    const timer = setTimeout(() => { setTabBarVisible(false); setTabBarAnimating(false) }, 180)
-    return () => clearTimeout(timer)
-  }, [tabsVisible])
+  const tabBar = usePresence(tabsVisible, TAB_BAR_SLIDE_MS)
 
   return (
     <>
       <Sidebar />
-      {tabBarVisible && <TabBar slidingOut={tabBarAnimating} />}
+      {tabBar.present && <TabBar slidingOut={tabBar.exiting} reducedMotion={tabBar.reducedMotion} />}
       {!tabsVisible && (
         <div style={{ position: "fixed", top: 12, left: 12, zIndex: 50, display: "flex", alignItems: "center", gap: 6 }}>
           <Tooltip label="Sidebar" placement="bottom" align="start">

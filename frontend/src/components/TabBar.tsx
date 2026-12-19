@@ -15,6 +15,7 @@ import { currentSyncAccountScope, isSyncAccountScopeCurrent } from "../sync/acco
 import type { Canvas } from "../types"
 import type { CanvasDeleteOptions } from "../store/types"
 
+export const TAB_BAR_SLIDE_MS = 180
 const BAR_H = 14
 const JUT_H = 28
 const JUT_H_INACTIVE = 24
@@ -52,7 +53,7 @@ type DragPreview = {
 
 type CanvasOrderUpdate = Pick<Canvas, "id" | "sort_order" | "is_favourite">
 
-export function TabBar({ slidingOut, onOpenMenu, leftAccessory, topOffset = 0 }: { slidingOut?: boolean; onOpenMenu?: () => void; leftAccessory?: ReactNode; topOffset?: number | string }) {
+export function TabBar({ slidingOut, reducedMotion, onOpenMenu, leftAccessory, topOffset = 0 }: { slidingOut?: boolean; reducedMotion?: boolean; onOpenMenu?: () => void; leftAccessory?: ReactNode; topOffset?: number | string }) {
   const { canvases, activeCanvasId, setActiveCanvas, addCanvas, updateCanvas, removeCanvas, reorderCanvases, setSidebarOpen, sidebarOpen, aiStatus, remoteCanvasRevision } = useStore()
   const aiExpanded = leftAccessory === undefined && aiStatus !== "idle"
   const [renamingKey, setRenamingKey] = useState<string | null>(null)
@@ -541,7 +542,7 @@ export function TabBar({ slidingOut, onOpenMenu, leftAccessory, topOffset = 0 }:
       `}</style>
       <div
         ref={containerRef}
-        style={{ position: "fixed", top: topOffset, left: 0, right: 0, height: BAR_H, zIndex: 40, background: "#ede9fe", animation: `${slidingOut ? "tabBarSlideUp" : "tabBarSlideDown"} 0.18s cubic-bezier(0.4,0,0.2,1) forwards`, overflow: "visible" }}
+        style={{ position: "fixed", top: topOffset, left: 0, right: 0, height: BAR_H, zIndex: 40, background: "#ede9fe", animation: reducedMotion ? "none" : `${slidingOut ? "tabBarSlideUp" : "tabBarSlideDown"} ${TAB_BAR_SLIDE_MS}ms cubic-bezier(0.4,0,0.2,1) forwards`, overflow: "visible" }}
       >
         {/* SVG outline — single continuous path, auto-measures all [data-tabbar-jut] elements */}
         <TabBarOutline containerRef={containerRef} barH={BAR_H} jutH={JUT_H} shallowH={JUT_H_INACTIVE} />
