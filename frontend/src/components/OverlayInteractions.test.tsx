@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test"
+import { afterEach, beforeEach, expect, jest, mock, spyOn, test } from "bun:test"
 import "fake-indexeddb/auto"
 import { Window } from "happy-dom"
 import { act } from "react"
@@ -25,9 +25,11 @@ const { MicButton } = await import("./MicButton")
 const { SavingSpinner } = await import("./SavingSpinner")
 const { SPINNER_EXIT_MS, createSpinnerMotion } = await import("./spinnerMotion")
 const { SyncStatusDot } = await import("./SyncStatusDot")
+const { ThoughtInput } = await import("./ThoughtInput")
 const { ThoughtTags } = await import("./ThoughtTags")
 const { DeleteDialog } = await import("./DeleteDialog")
 const { MobileFocusedTile } = await import("../layout/mobile/MobileFocusedTile")
+const { CreationLimitNotice } = await import("./CreationLimitNotice")
 const { MobileOverview } = await import("../layout/mobile/MobileOverview")
 const { default: MobileWorkspace } = await import("../layout/mobile/MobileWorkspace")
 const { Canvas } = await import("./Canvas")
@@ -299,6 +301,146 @@ test("a click in the mobile thought list still focuses its input when DOM contai
   expect(document.activeElement === list.querySelector("input")).toBe(true)
 })
 
+function advanceNoticeTime(ms: number) {
+  return act(() => { jest.advanceTimersByTime(ms) })
+}
+
+test("a replacement limit notice gets its full lifetime even during a fade with the same timestamp", async () => {
+  const previous = useStore.getState()
+  jest.useFakeTimers()
+  try {
+    const shownAt = Date.now()
+    useStore.setState({ billingCreationLimitNotice: { feature: "tiles", shownAt } })
+    await act(() => root.render(<CreationLimitNotice tabsVisible />))
+    const banner = () => host.querySelector<HTMLElement>('[role="status"][aria-live="polite"]')
+    expect(banner()?.style.top).toBe("72px")
+    await advanceNoticeTime(6000)
+    expect(banner()?.style.opacity).toBe("0")
+
+    await act(() => useStore.setState({ billingCreationLimitNotice: { feature: "thoughts", shownAt } }))
+    expect(banner()?.textContent).toContain("delete thoughts")
+    expect(banner()?.style.opacity).toBe("1")
+    await advanceNoticeTime(240)
+    await act(() => root.render(<CreationLimitNotice tabsVisible={false} />))
+    expect(banner()?.style.top).toBe("48px")
+    await advanceNoticeTime(5759)
+    expect(banner()?.style.opacity).toBe("1")
+    await advanceNoticeTime(1)
+    expect(banner()?.style.pointerEvents).toBe("none")
+    await advanceNoticeTime(239)
+    expect(banner()).not.toBeNull()
+    await advanceNoticeTime(1)
+    expect(banner()).toBeNull()
+    expect(useStore.getState().billingCreationLimitNotice).toBeNull()
+  } finally {
+    jest.useRealTimers()
+    await act(() => useStore.setState(previous))
+  }
+})
+
+test("unmounting a fading limit notice cancels the pending dismissal", async () => {
+  const previous = useStore.getState()
+  jest.useFakeTimers()
+  try {
+    previous.showBillingCreationLimitNotice("tiles")
+    const notice = useStore.getState().billingCreationLimitNotice
+    await act(() => root.render(<CreationLimitNotice tabsVisible />))
+    await advanceNoticeTime(6000)
+    await act(() => root.render(null))
+    await advanceNoticeTime(240)
+    expect(useStore.getState().billingCreationLimitNotice).toBe(notice)
+  } finally {
+    jest.useRealTimers()
+    useStore.setState(previous)
+  }
+})
+
+test("limit actions dismiss immediately and only View Plans sets the plans hash", async () => {
+  const previous = useStore.getState()
+  const hash = window.location.hash
+  try {
+    previous.showBillingCreationLimitNotice("tiles")
+    await act(() => root.render(<CreationLimitNotice tabsVisible />))
+    await act(() => host.querySelector<HTMLButtonElement>('[aria-label="Dismiss creation limit notice"]')!.click())
+    expect(host.firstElementChild).toBeNull()
+    expect(window.location.hash).toBe(hash)
+    await act(() => previous.showBillingCreationLimitNotice("ai_processing_requests", { resetAt: new Date(Date.now() + 3600000).toISOString() }))
+    expect(host.textContent).toContain("Resets in 0d 1h")
+    await act(() => host.querySelector("button")!.click())
+    expect(host.firstElementChild).toBeNull()
+    expect(window.location.hash).toBe("#plans")
+  } finally {
+    window.location.hash = hash
+    await act(() => useStore.setState(previous))
+  }
+})
+
+function pointer(type: string, pointerId: number, position: number) {
+  return new browser.PointerEvent(type, {
+    pointerId, clientX: position, clientY: position, pointerType: "touch", bubbles: true, cancelable: true,
+  })
+}
+
+function resizeTile(tileElement: Element) {
+  return act(() => {
+    tileElement.dispatchEvent(pointer("pointerdown", 1, 10))
+    host.dispatchEvent(pointer("pointerdown", 2, 20))
+    tileElement.dispatchEvent(pointer("pointerdown", 3, 30))
+    browser.dispatchEvent(pointer("pointermove", 3, 40))
+    browser.dispatchEvent(pointer("pointerup", 3, 40))
+  })
+}
+
+test("a swiped toast cannot dismiss the next tile's Undo", async () => {
+  const previous = useStore.getState()
+  const updateTile = mock(async () => {})
+  const second = { ...tile, id: 2, x: 240 }
+  useStore.setState({ canvases: [canvas], activeCanvasId: canvas.id, tiles: [tile, second], updateTile })
+  jest.useFakeTimers()
+  try {
+    await act(() => root.render(<MobileOverview focusedTileId={tile.id} onFocusTile={() => {}} />))
+    const [firstTile, secondTile] = host.querySelectorAll("[data-mobile-tile-id]")
+    const toast = () => host.querySelector<HTMLElement>("[data-mobile-tile-undo]")
+    const swipe = () => act(() => {
+      const content = toast()!.firstElementChild!
+      content.dispatchEvent(pointer("pointerdown", 4, 10))
+      content.dispatchEvent(pointer("pointerup", 4, 80))
+    })
+
+    await resizeTile(firstTile)
+    expect(toast()?.getAttribute("role")).toBe("status")
+    await swipe()
+    expect(toast()).not.toBeNull()
+    await resizeTile(secondTile)
+    await advanceNoticeTime(150)
+    expect(toast()?.firstElementChild?.getAttribute("style")).toContain("translate3d(0px,0px,0)")
+    await act(() => toast()!.querySelector("button")!.click())
+    expect(updateTile).toHaveBeenLastCalledWith(second.id, { x: second.x, y: second.y, width: second.width, height: second.height })
+    expect(toast()).toBeNull()
+
+    await resizeTile(firstTile)
+    await swipe()
+    await advanceNoticeTime(149)
+    expect(toast()).not.toBeNull()
+    await advanceNoticeTime(1)
+    expect(toast()).toBeNull()
+
+    await resizeTile(firstTile)
+    await act(() => { host.dispatchEvent(pointer("pointerdown", 5, 0)) })
+    expect(toast()).toBeNull()
+    await resizeTile(firstTile)
+    await advanceNoticeTime(4000)
+    await act(() => root.render(<MobileOverview focusedTileId={second.id} onFocusTile={() => {}} />))
+    await advanceNoticeTime(3999)
+    expect(toast()).not.toBeNull()
+    await advanceNoticeTime(1)
+    expect(toast()).toBeNull()
+  } finally {
+    jest.useRealTimers()
+    await act(() => useStore.setState(previous))
+  }
+})
+
 test("mobile resize and Undo keep presses within their own controls", async () => {
   const previous = useStore.getState()
   const updateTile = mock(async () => {})
@@ -308,16 +450,7 @@ test("mobile resize and Undo keep presses within their own controls", async () =
     const overview = host.firstElementChild!
     const tileElement = overview.querySelector("[data-mobile-tile-id]")!
     Object.defineProperty(overview, "contains", { value: () => false })
-    const pointer = (type: string, pointerId: number, position: number) => new browser.PointerEvent(type, {
-      pointerId, clientX: position, clientY: position, pointerType: "touch", bubbles: true, cancelable: true,
-    })
-    await act(() => {
-      tileElement.dispatchEvent(pointer("pointerdown", 1, 10))
-      host.dispatchEvent(pointer("pointerdown", 2, 20))
-      tileElement.dispatchEvent(pointer("pointerdown", 3, 30))
-      browser.dispatchEvent(pointer("pointermove", 3, 40))
-      browser.dispatchEvent(pointer("pointerup", 3, 40))
-    })
+    await resizeTile(tileElement)
     expect(updateTile).toHaveBeenCalledTimes(1)
 
     const undo = overview.querySelector("[data-mobile-tile-undo]")!
@@ -353,6 +486,62 @@ function typeTitle(input: HTMLInputElement, value: string) {
 function pressKey(target: HTMLElement, key: string) {
   target.dispatchEvent(new browser.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }))
 }
+
+test("a blocked thought keeps its draft and tag suggestion until an accepted retry", async () => {
+  const previous = useStore.getState()
+  useStore.setState({ tags: [{ id: 1, name: "work", color: "#123456" }], canCreateBillingFeature: () => false })
+  try {
+    await act(() => root.render(<ThoughtInput tileId={tile.id} fontSize={14} />))
+    const input = host.querySelector("input")!
+    const submit = () => act(() => { input.form!.dispatchEvent(new browser.Event("submit", { bubbles: true, cancelable: true })) })
+    await act(() => typeTitle(input, "Book flights #wo"))
+    await submit()
+    expect(useStore.getState().billingCreationLimitNotice?.feature).toBe("thoughts")
+    expect(input.value).toBe("Book flights #wo")
+    expect(host.textContent).toContain("#work")
+    await act(() => pressKey(input, "Tab"))
+    expect(input.value).toBe("Book flights #work ")
+    await act(() => typeTitle(input, "Book flights #work"))
+    expect(host.textContent).toContain("#work")
+
+    const entity = { id: -1, tile_id: tile.id, content: "Book flights", tags: ["work"], sort_order: 0, created_at: "" }
+    const pending = Promise.withResolvers<Thought>()
+    const addThoughtToTile = mock(() => ({ entity, persisted: pending.promise }))
+    await act(() => useStore.setState({ addThoughtToTile }))
+    await submit()
+    expect(addThoughtToTile).toHaveBeenCalledWith(tile.id, entity.content, entity.tags)
+    expect(input.value).toBe("")
+    expect(host.textContent).not.toContain("#work")
+    pending.resolve(entity)
+  } finally {
+    await act(() => useStore.setState(previous))
+  }
+})
+
+test("mobile focuses only the returned tile even when another tile appears during creation", async () => {
+  const previous = useStore.getState()
+  const focus = mock(() => {})
+  useStore.setState({ activeCanvasId: canvas.id, tiles: [], canCreateBillingFeature: () => false })
+  try {
+    await act(() => root.render(<MobileOverview focusedTileId={null} onFocusTile={focus} />))
+    const add = host.querySelector<HTMLButtonElement>('[aria-label="Add tile"]')!
+    await act(() => add.click())
+    expect(focus).not.toHaveBeenCalled()
+
+    const entity = { ...tile, id: -2 }
+    const pending = Promise.withResolvers<typeof entity>()
+    await act(() => useStore.setState({ addTile: () => {
+      useStore.setState({ tiles: [tile, entity] })
+      return { entity, persisted: pending.promise }
+    } }))
+    await act(() => add.click())
+    expect(focus).toHaveBeenCalledTimes(1)
+    expect(focus).toHaveBeenCalledWith(entity.id, canvas.id)
+    pending.resolve(entity)
+  } finally {
+    await act(() => useStore.setState(previous))
+  }
+})
 
 test("mobile restores the focused tile from older ID-based preferences", async () => {
   const previous = useStore.getState()

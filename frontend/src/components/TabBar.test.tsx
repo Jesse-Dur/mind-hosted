@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, mock, test } from "bun:test"
+import { afterEach, beforeEach, expect, jest, mock, spyOn, test } from "bun:test"
 import "fake-indexeddb/auto"
 import { Window } from "happy-dom"
 import { act } from "react"
@@ -12,6 +12,7 @@ for (const name of ["window", "document", "navigator", "localStorage", "Element"
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const { createRoot } = await import("react-dom/client")
 const { TabBar } = await import("./TabBar")
+const { default: DesktopWorkspace } = await import("../layout/desktop/DesktopWorkspace")
 const { setGetToken, useStore } = await import("../store")
 const { syncDb } = await import("../sync/localDb")
 const { cancelScheduledFlush, waitForSyncIdle } = await import("../sync/flush")
@@ -35,6 +36,7 @@ beforeEach(async () => {
   removeCanvas.mockClear()
   removeCanvasIfEmpty.mockClear()
   useStore.setState({
+    tabsVisible: true,
     canvases: [canvas, target],
     activeCanvasId: canvas.id,
     tiles: [],
@@ -54,6 +56,9 @@ beforeEach(async () => {
 afterEach(async () => {
   await act(() => root.unmount())
   host.remove()
+  browser.happyDOM.settings.device.prefersReducedMotion = "no-preference"
+  mock.restore()
+  jest.useRealTimers()
   cancelScheduledFlush()
   setGetToken(async () => null)
   globalThis.fetch = originalFetch
@@ -249,4 +254,91 @@ test("confirming Move and delete queues the canvas deletion with its destination
     serverId: syncedCanvas.id,
     payload: { mode: "moveContents", targetCanvasId: syncedTarget.id },
   })
+})
+
+function controlWindowTimers() {
+  jest.useFakeTimers()
+  const schedule = spyOn(browser, "setTimeout").mockImplementation(globalThis.setTimeout)
+  const clear = spyOn(browser, "clearTimeout").mockImplementation(globalThis.clearTimeout)
+  const advance = (ms: number) => act(() => { jest.advanceTimersByTime(ms) })
+  return { advance, schedule, clear }
+}
+
+test("the sidebar tooltip delays hover, reopens on focus during a fade and clears timers on unmount", async () => {
+  const { advance, schedule, clear } = controlWindowTimers()
+  const button = host.querySelector<HTMLButtonElement>('button[aria-label="Sidebar"]')!
+  const tooltip = () => document.querySelector<HTMLElement>('[role="tooltip"]')
+  await act(() => button.dispatchEvent(new browser.PointerEvent("pointerover", { bubbles: true })))
+  await advance(499)
+  expect(tooltip()).toBeNull()
+  await advance(1)
+  const tip = tooltip()!
+  expect(tip.style.opacity).toBe("1")
+  expect(button.parentElement?.getAttribute("aria-describedby")).toBe(tip.id)
+
+  await act(() => button.dispatchEvent(new browser.PointerEvent("pointerout", { bubbles: true })))
+  expect(tip.style.opacity).toBe("0")
+  const interruptedTimer = schedule.mock.results.at(-1)!.value
+  await advance(159)
+  await act(() => button.focus())
+  await advance(1)
+  expect(clear).toHaveBeenCalledWith(interruptedTimer)
+  expect(tooltip() === tip).toBe(true)
+  expect(tip.style.opacity).toBe("1")
+  await act(() => button.blur())
+  await advance(160)
+  expect(tooltip()).toBeNull()
+  expect(button.parentElement?.hasAttribute("aria-describedby")).toBe(false)
+
+  await act(() => button.focus())
+  await act(() => button.blur())
+  const exitTimer = schedule.mock.results.at(-1)!.value
+  expect(schedule.mock.calls.at(-1)![1]).toBe(160)
+  await act(() => root.render(null))
+  expect(clear).toHaveBeenCalledWith(exitTimer)
+})
+
+test("opening a tab menu cancels a pending tooltip even if the menu closes before the hover delay", async () => {
+  const { advance } = controlWindowTimers()
+  const tab = host.querySelector('[data-tabbar-jut="active"]')!
+  await act(() => tab.dispatchEvent(new browser.PointerEvent("pointermove", { bubbles: true })))
+  await openTabMenu("active")
+  await act(() => host.dispatchEvent(new browser.PointerEvent("pointerdown", { bubbles: true, button: 0 })))
+  await advance(500)
+  expect(document.querySelector('[role="tooltip"]')).toBeNull()
+})
+
+test("desktop tabs stay mounted through the slide and cancel an interrupted exit", async () => {
+  await act(() => root.render(<DesktopWorkspace />))
+  const { advance } = controlWindowTimers()
+  const tabs = host.querySelector<HTMLElement>('[style*="tabBarSlideDown"]')!
+  const toggle = (tabsVisible: boolean) => act(() => useStore.setState({ tabsVisible }))
+  await toggle(false)
+  expect(tabs.style.animation).toContain("tabBarSlideUp")
+  await advance(179)
+  await toggle(true)
+  await advance(1)
+  expect(tabs.isConnected).toBe(true)
+  expect(tabs.style.animation).toContain("tabBarSlideDown")
+  await toggle(false)
+  await advance(180)
+  expect(tabs.isConnected).toBe(false)
+})
+
+test("enabling reduced motion finishes a pending slide and skips tab and tooltip animations", async () => {
+  await act(() => root.render(<DesktopWorkspace />))
+  await act(() => useStore.setState({ tabsVisible: false }))
+  expect(host.querySelector(".tabbar-scroll")).not.toBeNull()
+  await act(() => {
+    browser.happyDOM.settings.device.prefersReducedMotion = "reduce"
+    browser.dispatchEvent(new browser.Event("resize"))
+  })
+  expect(host.querySelector(".tabbar-scroll")).toBeNull()
+  await act(() => useStore.setState({ tabsVisible: true }))
+  expect(host.querySelector<HTMLElement>(".tabbar-scroll")?.parentElement?.style.animation).toBe("none")
+  const button = host.querySelector<HTMLButtonElement>('button[aria-label="Sidebar"]')!
+  await act(() => button.focus())
+  expect(document.querySelector<HTMLElement>('[role="tooltip"]')?.style.transition).toBe("none")
+  await act(() => button.blur())
+  expect(document.querySelector('[role="tooltip"]')).toBeNull()
 })
