@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useTemporaryNotice } from "../hooks/useTemporaryNotice"
 import { useStore } from "../store"
 import type { BillingLimitFeature, BillingLimitNotice } from "../types"
 
@@ -60,44 +60,33 @@ function CloseIcon() {
   )
 }
 
+function dismissLimitNotice(notice: BillingLimitNotice) {
+  const state = useStore.getState()
+  if (state.billingCreationLimitNotice === notice) state.dismissBillingCreationLimitNotice()
+}
+
 export function CreationLimitNotice({ tabsVisible }: { tabsVisible: boolean }) {
   const notice = useStore((state) => state.billingCreationLimitNotice)
   const spotlightOpen = useStore((state) => state.spotlightOpen)
-  const dismissNotice = useStore((state) => state.dismissBillingCreationLimitNotice)
-  const [isAutoDismissing, setIsAutoDismissing] = useState(false)
+  const { statusProps, exiting, dismiss } = useTemporaryNotice(notice, {
+    durationMs: AUTO_DISMISS_MS,
+    autoExitMs: FADE_OUT_MS,
+    onDismiss: dismissLimitNotice,
+  })
   const resetWindow = formatResetWindow(notice?.resetAt)
-
-  useEffect(() => {
-    if (!notice) return
-    setIsAutoDismissing(false)
-    // Keep the banner mounted briefly after timeout so the fade-out can play.
-    const fadeTimer = window.setTimeout(() => {
-      setIsAutoDismissing(true)
-    }, AUTO_DISMISS_MS)
-    const dismissTimer = window.setTimeout(() => {
-      dismissNotice()
-      setIsAutoDismissing(false)
-    }, AUTO_DISMISS_MS + FADE_OUT_MS)
-    return () => {
-      window.clearTimeout(fadeTimer)
-      window.clearTimeout(dismissTimer)
-      setIsAutoDismissing(false)
-    }
-  }, [dismissNotice, notice?.shownAt])
 
   if (!notice) return null
   const aboveSpotlight = spotlightOpen && notice.feature === "tiles"
 
   return (
     <div
-      role="status"
-      aria-live="polite"
+      {...statusProps}
       style={{
         position: "fixed",
         ...(aboveSpotlight ? { bottom: 16, zIndex: 101 } : { top: tabsVisible ? 72 : 48, zIndex: 66 }),
         left: "50%",
-        transform: isAutoDismissing ? "translateX(-50%) translateY(-4px)" : "translateX(-50%)",
-        opacity: isAutoDismissing ? 0 : 1,
+        transform: exiting ? "translateX(-50%) translateY(-4px)" : "translateX(-50%)",
+        opacity: exiting ? 0 : 1,
         width: "min(560px, calc(100vw - 32px))",
         padding: "10px 12px",
         borderRadius: 10,
@@ -109,7 +98,7 @@ export function CreationLimitNotice({ tabsVisible }: { tabsVisible: boolean }) {
         alignItems: "center",
         gap: 10,
         transition: "opacity 0.24s ease, transform 0.24s ease",
-        pointerEvents: isAutoDismissing ? "none" : "auto",
+        pointerEvents: exiting ? "none" : "auto",
       }}
     >
       <div style={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column", gap: 2 }}>
@@ -125,7 +114,7 @@ export function CreationLimitNotice({ tabsVisible }: { tabsVisible: boolean }) {
       <button
         type="button"
         onClick={() => {
-          dismissNotice()
+          dismiss()
           // The app already watches the `#plans` hash, so reusing it opens the existing plans modal.
           window.location.hash = "plans"
         }}
@@ -141,7 +130,7 @@ export function CreationLimitNotice({ tabsVisible }: { tabsVisible: boolean }) {
       </button>
       <button
         type="button"
-        onClick={() => dismissNotice()}
+        onClick={dismiss}
         aria-label="Dismiss creation limit notice"
         onMouseEnter={(e) => {
           e.currentTarget.style.background = "#ebebeb"
