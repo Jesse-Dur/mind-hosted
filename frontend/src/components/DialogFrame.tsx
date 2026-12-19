@@ -84,7 +84,10 @@ export function useDialogFocus({ zIndex, onEscape, allowExternalPortal = false }
       if (layer.opener instanceof HTMLElement && layer.opener.isConnected && (!next || next.panel.contains(layer.opener))) {
         layer.opener.focus({ preventScroll: true })
       }
-      if (next && !next.panel.contains(document.activeElement)) enter(next.panel)
+      // React may remove or disable the opener later in this same commit.
+      if (next) queueMicrotask(() => {
+        if (topLayer() === next && !next.panel.contains(document.activeElement)) enter(next.panel)
+      })
     }
   }, [zIndex, allowExternalPortal])
 

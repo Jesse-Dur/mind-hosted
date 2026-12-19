@@ -20,6 +20,7 @@ const { createRoot } = await import("react-dom/client")
 const { useStore } = await import("../store")
 const { syncDb } = await import("../sync/localDb")
 const { BillingOverageModal } = await import("./BillingOverageModal")
+const { CanvasDeleteDialog } = await import("./CanvasDeleteDialog")
 const { ModalShell } = await import("./ModalShell")
 const { ReauthenticationOverlay } = await import("./ReauthenticationOverlay")
 const { SignOutSection } = await import("./SignOutSection")
@@ -105,6 +106,22 @@ test("only the top dialog handles Tab, Escape and backdrop presses, even while l
   expect(close).toHaveBeenCalledTimes(1)
 })
 
+test("canvas deletion starts on the selected mode and Escape cancels without deleting", async () => {
+  const cancel = mock(() => {})
+  const confirm = mock(() => {})
+  const canvas = { id: 1, name: "Source", is_favourite: false, sort_order: 0, created_at: "" }
+  await act(() => root.render(
+    <CanvasDeleteDialog canvas={canvas} canvases={[canvas, { ...canvas, id: 2, name: "Destination" }]} onCancel={cancel} onConfirm={confirm} />,
+  ))
+  const panel = dialogs()[0]!
+  expect(document.activeElement).toBe(panel.querySelector('input[type="radio"]:checked'))
+  await key("Tab", true)
+  expect(document.activeElement).toBe(button(panel, "Move and delete"))
+  await key("Escape")
+  expect(cancel).toHaveBeenCalledTimes(1)
+  expect(confirm).not.toHaveBeenCalled()
+})
+
 test("billing waits for dismissal to unlock and reauthentication leaves Clerk's portal usable", async () => {
   const close = mock(() => {})
   const overage = { is_over_limit: true, editing_frozen: true, overages: [], suspended_creation: [] }
@@ -166,6 +183,7 @@ test.each(["Keep locally", "Discard local change"])("%s requires consent for the
   expect(dialogs()).toHaveLength(1)
   await click(action)
   await act(() => refresh({ ...second, opId: "replacement" }))
+  expect(parent.contains(document.activeElement)).toBe(true)
   expect(dialogs()).toHaveLength(1)
   expect(keep).not.toHaveBeenCalled()
   expect(discard).not.toHaveBeenCalled()
