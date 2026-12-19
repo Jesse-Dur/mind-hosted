@@ -2,6 +2,7 @@ import type { Tile } from "../types"
 import type { StoreSlice, TileSlice } from "./types"
 import { findThoughtsForTile, findTileInState, upsertTile, visibleThoughts, visibleTiles } from "./cacheHelpers"
 import { enqueueDelete, enqueueUpsert } from "../sync/engine"
+import { creationResult } from "./creationResult"
 import { createClientId, createTemporarySyncId } from "../sync/ids"
 
 function buildOptimisticTile(data: Omit<Tile, "id" | "created_at">, activeCanvasId: number | null): Tile {
@@ -17,10 +18,10 @@ function buildOptimisticTile(data: Omit<Tile, "id" | "created_at">, activeCanvas
 }
 
 export const createTileSlice: StoreSlice<TileSlice> = (set, get) => ({
-  addTile: async (data) => {
+  addTile: (data) => {
     if (!get().canCreateBillingFeature("tiles")) {
       get().showBillingCreationLimitNotice("tiles")
-      return
+      return null
     }
     const { activeCanvasId } = get()
     const tile = buildOptimisticTile(data, activeCanvasId)
@@ -31,7 +32,7 @@ export const createTileSlice: StoreSlice<TileSlice> = (set, get) => ({
     })
     get().markLocalTileChange(tile.id)
     get().adjustBillingFeatureUsage("tiles", 1)
-    await enqueueUpsert("tile", tile)
+    return creationResult(tile, enqueueUpsert("tile", tile))
   },
 
   moveTileLocal: (id, data, fallbackTile) => {

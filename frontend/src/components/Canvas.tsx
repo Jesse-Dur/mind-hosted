@@ -122,7 +122,7 @@ export function Canvas({ tabBarVisible }: { tabBarVisible: boolean }) {
     draftRef.current = null
     setDraft(null)
     if (current.width >= MIN && current.height >= MIN) {
-      void addTile({ title: "New Tile", ...clamp(current.x, current.y, current.width, current.height), importance: 1, visible: true, canvas_id: null }).catch(console.error)
+      addTile({ title: "New Tile", ...clamp(current.x, current.y, current.width, current.height), importance: 1, visible: true, canvas_id: null })
     }
   }
 

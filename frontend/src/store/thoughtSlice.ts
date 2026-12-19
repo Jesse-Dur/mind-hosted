@@ -10,6 +10,7 @@ import {
   visibleThoughts,
 } from "./cacheHelpers"
 import { enqueueDelete, enqueueUpsert } from "../sync/engine"
+import { creationResult } from "./creationResult"
 import { createClientId, createTemporarySyncId } from "../sync/ids"
 
 function optimisticThought(tileId: number, content: string, tags: string[], sortOrder: number): Thought {
@@ -35,10 +36,10 @@ function removeThoughtFromCache(cache: Map<number, Thought[]>, id: number) {
 export const createThoughtSlice: StoreSlice<ThoughtSlice> = (set, get) => ({
   thoughtStableKeys: new Map<number, number>(),
 
-  addThought: async (data) => {
+  addThought: (data) => {
     if (!get().canCreateBillingFeature("thoughts")) {
       get().showBillingCreationLimitNotice("thoughts")
-      return
+      return null
     }
     const { activeCanvasId } = get()
     const tempThought = optimisticThought(data.tile_id, data.content, data.tags, data.sort_order)
@@ -48,13 +49,13 @@ export const createThoughtSlice: StoreSlice<ThoughtSlice> = (set, get) => ({
       return { thoughts: [...s.thoughts, tempThought], thoughtCache }
     })
     get().adjustBillingFeatureUsage("thoughts", 1)
-    await enqueueUpsert("thought", tempThought)
+    return creationResult(tempThought, enqueueUpsert("thought", tempThought))
   },
 
-  addThoughtToTile: async (tileId, content, tags) => {
+  addThoughtToTile: (tileId, content, tags) => {
     if (!get().canCreateBillingFeature("thoughts")) {
       get().showBillingCreationLimitNotice("thoughts")
-      return
+      return null
     }
     const state = get()
     const maxOrder = Math.max(-1, ...state.thoughts.filter((thought) => thought.tile_id === tileId).map((thought) => thought.sort_order))
@@ -72,7 +73,7 @@ export const createThoughtSlice: StoreSlice<ThoughtSlice> = (set, get) => ({
       }
     })
     get().adjustBillingFeatureUsage("thoughts", 1)
-    await enqueueUpsert("thought", tempThought)
+    return creationResult(tempThought, enqueueUpsert("thought", tempThought))
   },
 
   adoptTemporaryTileThoughts: async () => {

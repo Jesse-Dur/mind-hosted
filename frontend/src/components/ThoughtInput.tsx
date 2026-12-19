@@ -51,9 +51,9 @@ export function ThoughtInput({ tileId, fontSize, inputRef }: { tileId: number; f
     if (!value.trim()) return
     const { content, tags: parsedTags } = parseInput(value, tags.map((t) => t.name))
     const trimmed = content || value.trim()
+    if (!addThoughtToTile(tileId, trimmed, parsedTags)) return
     setValue("")
     setSuggestion(null)
-    void addThoughtToTile(tileId, trimmed, parsedTags).catch(console.error)
   }
 
   return (

@@ -25,6 +25,7 @@ const { MicButton } = await import("./MicButton")
 const { SavingSpinner } = await import("./SavingSpinner")
 const { SPINNER_EXIT_MS, createSpinnerMotion } = await import("./spinnerMotion")
 const { SyncStatusDot } = await import("./SyncStatusDot")
+const { ThoughtInput } = await import("./ThoughtInput")
 const { ThoughtTags } = await import("./ThoughtTags")
 const { DeleteDialog } = await import("./DeleteDialog")
 const { MobileFocusedTile } = await import("../layout/mobile/MobileFocusedTile")
@@ -353,6 +354,62 @@ function typeTitle(input: HTMLInputElement, value: string) {
 function pressKey(target: HTMLElement, key: string) {
   target.dispatchEvent(new browser.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }))
 }
+
+test("a blocked thought keeps its draft and tag suggestion until an accepted retry", async () => {
+  const previous = useStore.getState()
+  useStore.setState({ tags: [{ id: 1, name: "work", color: "#123456" }], canCreateBillingFeature: () => false })
+  try {
+    await act(() => root.render(<ThoughtInput tileId={tile.id} fontSize={14} />))
+    const input = host.querySelector("input")!
+    const submit = () => act(() => { input.form!.dispatchEvent(new browser.Event("submit", { bubbles: true, cancelable: true })) })
+    await act(() => typeTitle(input, "Book flights #wo"))
+    await submit()
+    expect(useStore.getState().billingCreationLimitNotice?.feature).toBe("thoughts")
+    expect(input.value).toBe("Book flights #wo")
+    expect(host.textContent).toContain("#work")
+    await act(() => pressKey(input, "Tab"))
+    expect(input.value).toBe("Book flights #work ")
+    await act(() => typeTitle(input, "Book flights #work"))
+    expect(host.textContent).toContain("#work")
+
+    const entity = { id: -1, tile_id: tile.id, content: "Book flights", tags: ["work"], sort_order: 0, created_at: "" }
+    const pending = Promise.withResolvers<Thought>()
+    const addThoughtToTile = mock(() => ({ entity, persisted: pending.promise }))
+    await act(() => useStore.setState({ addThoughtToTile }))
+    await submit()
+    expect(addThoughtToTile).toHaveBeenCalledWith(tile.id, entity.content, entity.tags)
+    expect(input.value).toBe("")
+    expect(host.textContent).not.toContain("#work")
+    pending.resolve(entity)
+  } finally {
+    await act(() => useStore.setState(previous))
+  }
+})
+
+test("mobile focuses only the returned tile even when another tile appears during creation", async () => {
+  const previous = useStore.getState()
+  const focus = mock(() => {})
+  useStore.setState({ activeCanvasId: canvas.id, tiles: [], canCreateBillingFeature: () => false })
+  try {
+    await act(() => root.render(<MobileOverview focusedTileId={null} onFocusTile={focus} />))
+    const add = host.querySelector<HTMLButtonElement>('[aria-label="Add tile"]')!
+    await act(() => add.click())
+    expect(focus).not.toHaveBeenCalled()
+
+    const entity = { ...tile, id: -2 }
+    const pending = Promise.withResolvers<typeof entity>()
+    await act(() => useStore.setState({ addTile: () => {
+      useStore.setState({ tiles: [tile, entity] })
+      return { entity, persisted: pending.promise }
+    } }))
+    await act(() => add.click())
+    expect(focus).toHaveBeenCalledTimes(1)
+    expect(focus).toHaveBeenCalledWith(entity.id, canvas.id)
+    pending.resolve(entity)
+  } finally {
+    await act(() => useStore.setState(previous))
+  }
+})
 
 test("mobile restores the focused tile from older ID-based preferences", async () => {
   const previous = useStore.getState()

@@ -235,15 +235,14 @@ export function TabBar({ slidingOut, reducedMotion, onOpenMenu, leftAccessory, t
   function handleNewTab() {
     const creation = addCanvas("New Canvas")
     if (!creation) return
-    const { canvas, persisted } = creation
+    const { entity: canvas, persisted } = creation
     const canvasKey = canvasIdentityKey(canvas)
     setNewTabKey(canvasKey)
     setTimeout(() => setNewTabKey((current) => current === canvasKey ? null : current), 350)
     setActiveCanvas(canvas.id)
     startRename(canvas, true)
     setTimeout(() => scrollRef.current?.scrollTo({ left: 0, behavior: "smooth" }), 50)
-    persisted.catch((error) => {
-      console.error(error)
+    void persisted.catch(() => {
       setRenamingKey((current) => current === canvasKey ? null : current)
       setNewTabKey((current) => current === canvasKey ? null : current)
     })
