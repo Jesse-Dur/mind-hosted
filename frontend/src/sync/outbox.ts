@@ -34,26 +34,30 @@ async function saveOutbox(record: Omit<OutboxRecord, "status" | "attemptCount" |
     // geometry without adding internal implementation work to History.
     await syncDb.syncActivity.put(activityFromOutbox(next))
   })
-  notifySyncStatusChanged()
 }
 
-export function enqueueUpsert(entityType: SyncEntityType, entity: SyncEntity, options: { recordHistory?: boolean } = {}) {
+export function enqueueUpsert(entityType: SyncEntityType, entity: SyncEntity, options: { recordHistory?: boolean; atomic?: boolean } = {}) {
   // This must happen before the first IndexedDB await. It prevents a snapshot
   // that was already in flight from briefly replacing the optimistic edit.
   markEntityWrite(entityType, clientIdOf(entityType, entity))
   return runSyncAccountTask(async (scope) => {
-    const { record, beforeData } = await upsertEntityRecord(entityType, entity, "dirty")
-    assertSyncAccountScopeCurrent(scope)
-    await saveOutbox({
-      opId: createOperationId(entityType, record.clientId, "upsert"),
-      entityType,
-      action: "upsert",
-      clientId: record.clientId,
-      serverId: record.serverId,
-      payload: payloadForEntity(entityType, record.data),
-      beforeData,
-      recordHistory: options.recordHistory,
-    })
+    const save = async () => {
+      const { record, beforeData } = await upsertEntityRecord(entityType, entity, "dirty")
+      assertSyncAccountScopeCurrent(scope)
+      await saveOutbox({
+        opId: createOperationId(entityType, record.clientId, "upsert"),
+        entityType,
+        action: "upsert",
+        clientId: record.clientId,
+        serverId: record.serverId,
+        payload: payloadForEntity(entityType, record.data),
+        beforeData,
+        recordHistory: options.recordHistory,
+      })
+    }
+    if (options.atomic) await syncDb.transaction("rw", syncDb.entities, syncDb.outbox, syncDb.syncActivity, save)
+    else await save()
+    notifySyncStatusChanged()
     assertSyncAccountScopeCurrent(scope)
     scheduleFlush()
   })
@@ -77,6 +81,7 @@ export function enqueueDelete(entityType: SyncEntityType, entity: SyncEntity, pa
       beforeData: existing?.data ?? entity,
       recordHistory: options.recordHistory,
     })
+    notifySyncStatusChanged()
     assertSyncAccountScopeCurrent(scope)
     scheduleFlush()
   })

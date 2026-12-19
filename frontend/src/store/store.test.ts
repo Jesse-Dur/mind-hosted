@@ -989,6 +989,45 @@ describe("frontend store optimistic updates", () => {
     expect(records[0]?.entityType).toBe("canvas")
   })
 
+  test("rejected thought tag writes roll back visible and cached tags without undoing a later edit", async () => {
+    const original = thought({ tags: ["Work"] })
+    useStore.setState({ thoughts: [original], thoughtCache: new Map([[10, [original]]]) })
+    const { updateThoughtTags } = useStore.getState()
+    const put = spyOn(syncDb.entities, "put").mockRejectedValue(new Error("Write failed"))
+    try {
+      const first = updateThoughtTags(original.id, ["Home"])
+      const second = updateThoughtTags(original.id, [])
+      expect(useStore.getState().thoughts[0]?.tags).toEqual([])
+      expect(useStore.getState().thoughtCache.get(10)?.[0]?.tags).toEqual([])
+      await expect(Promise.allSettled([first, second])).resolves.toMatchObject([{ status: "rejected" }, { status: "rejected" }])
+      expect(useStore.getState().thoughts[0]?.tags).toEqual(original.tags)
+      expect(useStore.getState().thoughtCache.get(10)?.[0]?.tags).toEqual(original.tags)
+
+      const failed = updateThoughtTags(original.id, ["Home"])
+      const replacement = { ...original, tags: ["New"] }
+      useStore.setState({ thoughts: [replacement], thoughtCache: new Map([[10, [replacement]]]) })
+      await expect(failed).rejects.toThrow("Write failed")
+      expect(useStore.getState().thoughts[0]?.tags).toEqual(["New"])
+      expect(useStore.getState().thoughtCache.get(10)?.[0]?.tags).toEqual(["New"])
+    } finally {
+      put.mockRestore()
+    }
+  })
+
+  test("a failed thought tag queue write leaves the saved thought unchanged", async () => {
+    const original = thought({ tags: ["Work"] })
+    useStore.setState({ thoughts: [original] })
+    await useStore.getState().updateThoughtTags(original.id, ["Saved"])
+    const put = spyOn(syncDb.outbox, "put").mockRejectedValue(new Error("Queue write failed"))
+    try {
+      await expect(useStore.getState().updateThoughtTags(original.id, ["Rejected"])).rejects.toThrow("Queue write failed")
+      expect(useStore.getState().thoughts[0]?.tags).toEqual(["Saved"])
+      expect((await syncDb.entities.toArray())[0]?.data).toMatchObject({ tags: ["Saved"] })
+    } finally {
+      put.mockRestore()
+    }
+  })
+
   test("renaming a tag updates local thought labels and queues the tag", async () => {
     useStore.setState({
       tags: [tag({ id: 40, name: "old" })],
