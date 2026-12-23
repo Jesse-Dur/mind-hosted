@@ -301,13 +301,25 @@ test("a click in the mobile thought list still focuses its input when DOM contai
   expect(document.activeElement === list.querySelector("input")).toBe(true)
 })
 
+function controlNoticeTimers() {
+  jest.useFakeTimers()
+  // Happy DOM captures its timers before Bun installs the fake clock.
+  const schedule = spyOn(browser, "setTimeout").mockImplementation(globalThis.setTimeout)
+  const clear = spyOn(browser, "clearTimeout").mockImplementation(globalThis.clearTimeout)
+  return () => {
+    schedule.mockRestore()
+    clear.mockRestore()
+    jest.useRealTimers()
+  }
+}
+
 function advanceNoticeTime(ms: number) {
   return act(() => { jest.advanceTimersByTime(ms) })
 }
 
 test("a replacement limit notice gets its full lifetime even during a fade with the same timestamp", async () => {
   const previous = useStore.getState()
-  jest.useFakeTimers()
+  const restoreTimers = controlNoticeTimers()
   try {
     const shownAt = Date.now()
     useStore.setState({ billingCreationLimitNotice: { feature: "tiles", shownAt } })
@@ -333,14 +345,14 @@ test("a replacement limit notice gets its full lifetime even during a fade with 
     expect(banner()).toBeNull()
     expect(useStore.getState().billingCreationLimitNotice).toBeNull()
   } finally {
-    jest.useRealTimers()
+    restoreTimers()
     await act(() => useStore.setState(previous))
   }
 })
 
 test("unmounting a fading limit notice cancels the pending dismissal", async () => {
   const previous = useStore.getState()
-  jest.useFakeTimers()
+  const restoreTimers = controlNoticeTimers()
   try {
     previous.showBillingCreationLimitNotice("tiles")
     const notice = useStore.getState().billingCreationLimitNotice
@@ -350,7 +362,7 @@ test("unmounting a fading limit notice cancels the pending dismissal", async () 
     await advanceNoticeTime(240)
     expect(useStore.getState().billingCreationLimitNotice).toBe(notice)
   } finally {
-    jest.useRealTimers()
+    restoreTimers()
     useStore.setState(previous)
   }
 })
@@ -396,7 +408,7 @@ test("a swiped toast cannot dismiss the next tile's Undo", async () => {
   const updateTile = mock(async () => {})
   const second = { ...tile, id: 2, x: 240 }
   useStore.setState({ canvases: [canvas], activeCanvasId: canvas.id, tiles: [tile, second], updateTile })
-  jest.useFakeTimers()
+  const restoreTimers = controlNoticeTimers()
   try {
     await act(() => root.render(<MobileOverview focusedTileId={tile.id} onFocusTile={() => {}} />))
     const [firstTile, secondTile] = host.querySelectorAll("[data-mobile-tile-id]")
@@ -436,7 +448,7 @@ test("a swiped toast cannot dismiss the next tile's Undo", async () => {
     await advanceNoticeTime(1)
     expect(toast()).toBeNull()
   } finally {
-    jest.useRealTimers()
+    restoreTimers()
     await act(() => useStore.setState(previous))
   }
 })
