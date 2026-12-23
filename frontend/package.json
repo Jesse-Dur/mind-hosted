@@ -17,7 +17,7 @@
     "typescript": "^6.0.3"
   },
   "dependencies": {
-    "@clerk/clerk-react": "^5.61.3",
+    "@clerk/clerk-react": "^5.61.12",
     "cmdk": "^1.1.1",
     "dexie": "^4.4.7",
     "react": "^19.3.1",
