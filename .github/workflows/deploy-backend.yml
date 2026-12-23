@@ -9,7 +9,11 @@ concurrency:
   group: production-deployment
   cancel-in-progress: false
 jobs:
+  ci:
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/ci.yml
   deploy:
+    needs: ci
     if: github.ref == 'refs/heads/main' && vars.PRODUCTION_DEPLOYMENT_PAUSED != 'true'
     runs-on: ubuntu-latest
     steps:
@@ -27,6 +31,7 @@ jobs:
             set -eu
             cd /app/mind-hosted
             git fetch origin main
+            test "$(git rev-parse origin/main)" = "$DEPLOY_COMMIT"
             git merge --ff-only "$DEPLOY_COMMIT"
             test "$(git rev-parse HEAD)" = "$DEPLOY_COMMIT"
             node .github/scripts/deploy-runtime.mjs

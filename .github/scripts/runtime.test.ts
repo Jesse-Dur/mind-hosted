@@ -4,10 +4,29 @@ import { tmpdir } from "node:os"
 import path from "node:path"
 import { deployRuntime, runtimeVersions } from "./deploy-runtime.mjs"
 import { deployIsolatedRuntime } from "./deploy-isolated-runtime.mjs"
+import { checkOverride } from "./check-runtime-overrides"
 
 const repo = path.resolve(import.meta.dir, "../..")
 const manifest = JSON.parse(fs.readFileSync(path.join(repo, "runtime/package.json"), "utf8"))
 const versions = runtimeVersions(manifest)
+
+describe("runtime overrides", () => {
+  test("permits a pin that upgrades an older upstream dependency", () => {
+    checkOverride("semver", "7.8.6", { semver: ["semver@7.7.2"] })
+  })
+
+  test("rejects overrides once upstream catches up or stops using the package", () => {
+    expect(() => checkOverride("ws", "8.23.1", { ws: ["ws@8.23.1"] })).toThrow("unnecessary")
+    expect(() => checkOverride("ws", "8.23.1", {})).toThrow("unnecessary")
+  })
+
+  test("rejects a downgrade even when another dependency still uses an older version", () => {
+    expect(() => checkOverride("semver", "7.8.6", {
+      semver: ["semver@7.7.2"],
+      "other/semver": ["semver@7.10.0"],
+    })).toThrow("downgrade semver@7.10.0")
+  })
+})
 
 test("the locked Bun preserves the installer and Linux platform metadata", () => {
   const { packages } = Bun.JSONC.parse(fs.readFileSync(path.join(repo, "runtime/bun.lock"), "utf8")) as {
